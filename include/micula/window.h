@@ -1092,7 +1092,11 @@ struct Surface {
     // The last child that covers the point, depth first -- the reverse of the order it is painted in, so
     // whatever is drawn on top is whatever the click reaches.
     Widget *HitTest(float x, float y);
-    Widget *HitTestIn(Widget *w, float x, float y);
+    Widget *HitTestIn(Widget *w, float x, float y, bool for_hover = false);
+    Widget *HoverTarget(float x, float y) {
+        if (capture) return capture;
+        return content && !LeavingLayer() ? HitTestIn(content.get(), x, y, true) : nullptr;
+    }
     // Where a widget's own space begins, in the surface's coordinates: the accumulated origins of its
     // ancestors. `LocalPoint` is a point taken into that space.
     D2D1_POINT_2F OriginOf(const Widget *w) const;
@@ -2280,13 +2284,13 @@ inline Widget *Surface::HitTest(float x, float y) {
 // the two walks agreeing about it is the whole of what makes a click land on what is under the
 // pointer. Leaving it out is what made every click read as thirty-two DIPs below where it was made:
 // the page's own origin is the caption bar, and nothing was taking it off.
-inline Widget *Surface::HitTestIn(Widget *w, float x, float y) {
+inline Widget *Surface::HitTestIn(Widget *w, float x, float y, bool for_hover) {
     const D2D1_RECT_F self = w->placed ? w->drawn : w->rect;
     x -= self.left;
     y -= self.top;
     for (auto it = w->children.rbegin(); it != w->children.rend(); ++it) {
         Widget *child = it->get();
-        if (!child->visible || !child->enabled) continue;
+        if (!child->visible || (!child->enabled && (!for_hover || child->tips.empty()))) continue;
         // The point in the child's arranged space, and then in its own space. A widget on its way
         // somewhere is reached where it *looks*: the same difference between where it was arranged
         // and where it is drawn that painting puts on is taken off here.
@@ -2303,7 +2307,8 @@ inline Widget *Surface::HitTestIn(Widget *w, float x, float y) {
             !Inside(child->ClipBox(), x - (where.left - child->rect.left),
                     y - (where.top - child->rect.top)))
             return child;
-        if (Widget *deep = HitTestIn(child, x, y)) return deep;
+        if (child->enabled)
+            if (Widget *deep = HitTestIn(child, x, y, for_hover)) return deep;
         return child;
     }
     return nullptr;
@@ -2467,7 +2472,7 @@ inline bool Surface::RefreshHover() {
     const bool mine = WindowFromPoint(pt) == hwnd;
     ScreenToClient(hwnd, &pt);
     const float s = scale();
-    Widget *over = capture ? capture : (mine ? HitTest(pt.x / s, pt.y / s) : nullptr);
+    Widget *over = (capture || mine) ? HoverTarget(pt.x / s, pt.y / s) : nullptr;
     return HoverTo(over);
 }
 
@@ -2499,7 +2504,7 @@ inline bool Surface::SetHover(Widget *w, Widget *over) {
 inline bool Surface::HoverTo(Widget *over) {
     Widget *was = hovered;
     hovered = over;
-    const bool changed = content ? SetHover(content.get(), over) : false;
+    const bool changed = content ? SetHover(content.get(), over && over->enabled ? over : nullptr) : false;
     if (was != over && onHoverMoved) onHoverMoved(was, over);
     return changed;
 }
@@ -2836,7 +2841,7 @@ inline bool Surface::MoveTo(float x, float y, Hand hand, bool contact) {
     // is in the air, which is what `contact` is for.
     const bool hovering = hand != Hand::Finger;
     Widget *over = capture ? capture : HitTest(x, y);
-    const bool changed = HoverTo(hovering ? over : nullptr);
+    const bool changed = HoverTo(hovering ? HoverTarget(x, y) : nullptr);
 
     // Only the hand that made the press drives what it is doing. See `capturing`.
     if (capture && hand == capturing) {

@@ -338,6 +338,15 @@ struct Menu : Popup {
         Popup::Hide();
     }
 
+    void Translate(int dx, int dy) {
+        if (!Shown()) return;
+        RECT box{};
+        if (!GetWindowRect(hwnd, &box)) return;
+        SetWindowPos(hwnd, nullptr, box.left + dx, box.top + dy, 0, 0,
+                     SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER);
+        if (sub) sub->Translate(dx, dy);
+    }
+
     // --- the submenu --------------------------------------------------------------------------------
     // **The menu a row holds, opened beside that row.** Where it goes is the same placement a menu opened
     // by a hand uses -- see `OpenAt` -- with the row's own box for the point: the panel's corner at the
@@ -1008,6 +1017,8 @@ struct Menus {
         // not take the activation -- see the note at the top of this file -- so the keys, the clicks and the
         // wheel it needs are the ones the surface it hangs over would have been sent.
         s.onInput = [this](UINT m, WPARAM wp, LPARAM lp) {
+            if (menu.Shown() && m == WM_WINDOWPOSCHANGED) FollowOwner();
+            if (menu.Shown() && m == WM_DPICHANGED) menu.Close();
             return menu.Shown() && menu.TakeInput(m, wp, lp);
         };
     }
@@ -1036,6 +1047,7 @@ struct Menus {
         if (!target || !surface.app) return false;
         menu.Open(target->contextMenu, at);
         if (!menu.Shown()) return false;
+        GetWindowRect(surface.hwnd, &owner_box);
         // **A popup nothing pumps is a window that never draws.** The same call a tip makes, and for the
         // same reason: `App::Add` is idempotent, so the menu joins the loop on its first open and stays
         // joined for as long as the page does -- and the menu *is* animated by that loop for as long as it
@@ -1046,6 +1058,20 @@ struct Menus {
     void Close() { menu.Close(); }
 
 private:
+    void FollowOwner() {
+        RECT next{};
+        if (!GetWindowRect(surface.hwnd, &next) || IsIconic(surface.hwnd) ||
+            next.right - next.left != owner_box.right - owner_box.left ||
+            next.bottom - next.top != owner_box.bottom - owner_box.top) {
+            menu.Close();
+            return;
+        }
+        const int dx = next.left - owner_box.left, dy = next.top - owner_box.top;
+        owner_box = next;
+        if (dx || dy) menu.Translate(dx, dy);
+    }
+
+    RECT owner_box{};
     Surface &surface;
     Menu menu;
 };

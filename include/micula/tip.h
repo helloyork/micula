@@ -314,7 +314,7 @@ private:
         // The pointer may have moved off while the timer was running... the timer is stopped on the way
         // out (see `Moved`), so this is the case where nothing told us -- a widget that went away with the
         // pointer still nominally on it.
-        if (!waiting || !waiting->hover) { waiting = nullptr; return; }
+        if (!waiting || surface.hovered != waiting) { waiting = nullptr; return; }
         // Where the hand is, in screen pixels. The surface's own memory of the pointer rather than the
         // cursor's position, for the reason `Surface::pointerX` exists: on a touchscreen the two are not
         // the same place, and the hover this tip is about came from a pointer that is not the mouse.

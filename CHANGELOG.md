@@ -8,6 +8,9 @@ library can be: a minor version may break.
 
 ### Fixed
 
+- Context menus and their submenus follow the owner window while it moves.
+- Windows tooltips can describe disabled controls without making them interactive.
+
 - Disabled toggle switches retain a muted accent when switched on.
 
 ## [0.13.0] - 2026-11-22
