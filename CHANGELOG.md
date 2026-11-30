@@ -6,6 +6,10 @@ library can be: a minor version may break.
 
 ## [Unreleased]
 
+### Fixed
+
+- Disabled toggle switches retain a muted accent when switched on.
+
 ## [0.13.0] - 2026-11-22
 
 ### Added

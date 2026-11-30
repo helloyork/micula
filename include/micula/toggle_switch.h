@@ -184,7 +184,8 @@ struct ToggleSwitch : Widget {
         const D2D1_COLOR_F offBg = Mix(c.controlBg, c.controlBgHover, hoverT);
         const D2D1_COLOR_F onBg  = Mix(Mix(c.accent, c.accentHover, hoverT),
                                        c.accentPressed, pressT);
-        p.FillRound(track, h / 2, !enabled ? c.controlBg : Mix(offBg, onBg, f));
+        const auto disabledBg = on ? Mix(c.controlBg, c.accent, 0.40f) : c.controlBg;
+        p.FillRound(track, h / 2, enabled ? Mix(offBg, onBg, f) : disabledBg);
         if (!enabled || f < 1.0f)
             p.StrokeRound(track, h / 2, Fade(c.controlStroke, enabled ? 1.0f - f : 1.0f));
 
