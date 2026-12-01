@@ -64,7 +64,7 @@ enum class PaneStyle { Fixed, Toggle, Peek, Minimal };
 // `Reserved`.
 struct NavLayout : Layout {
     Want Measure(const Room &room) const override;
-    void Arrange(const Room &room, const D2D1_RECT_F &box) override;
+    void Arrange(const Room &room, const RectF &box) override;
 };
 
 // The list of pages down the left of a window, the way Windows 11's own settings window has
@@ -155,7 +155,7 @@ struct SideNav : Widget {
     bool peeking = false;
     // Peek: the pointer has arrived and is resting, and the delay above has been counted
     // from then.
-    ULONGLONG arrivedAt = 0;
+    std::uint64_t arrivedAt = 0;
     bool wasHover = false;
     // Peek, and the pane was closed by a click: the pointer is still on the rail, and opening
     // again at once is what makes the button look broken. It has to leave first.
@@ -320,7 +320,7 @@ struct SideNav : Widget {
         out.box = { rect.left, r.top, rect.left + Width(), r.top + rowH };
         // A row the scroll has taken out of the band is a row a client is told about and cannot reach;
         // a footer row is never out of it, because the footer is what the band stops above.
-        const D2D1_RECT_F band = Band();
+        const RectF band = Band();
         out.onscreen = r.pinned || (r.top + rowH > band.top && r.top < band.bottom);
         return true;
     }
@@ -359,7 +359,7 @@ struct SideNav : Widget {
     // the frame cleared and refilled while it was reading. Returns the height of the scrolling rows.
     float RowsInto(std::vector<Row> &out) const {
         out.clear();
-        const D2D1_RECT_F band = Band();
+        const RectF band = Band();
         const float frac = wide.value;
         // The rows are laid out in their own coordinates -- zero at the top of the band, going
         // down -- and the offset is taken off the whole of them at once. Laid out in the pane's
@@ -410,7 +410,7 @@ struct SideNav : Widget {
     // Worked out from the width as it is drawn rather than from the state being asked for, like
     // everything else here, so that a pane half way open is not a pane with a band in the wrong
     // place.
-    D2D1_RECT_F BandIn(const D2D1_RECT_F &r) const {
+    RectF BandIn(const RectF &r) const {
         // From the button's bottom to the footer's top, and nothing taken out of it: the arrows sit
         // *over* the rows at either end (see ArrowBox) rather than in a strip of their own, because
         // a strip is space taken from the rows at both ends all the time and needed only when
@@ -424,16 +424,16 @@ struct SideNav : Widget {
     // The pane's own rectangle. The version above takes a box instead, because a layout arranges its
     // children in the host's own space -- where the same band starts at zero -- and the bar is a
     // child that has to be arranged in it. See NavLayout::Arrange.
-    D2D1_RECT_F Band() const { return BandIn(rect); }
+    RectF Band() const { return BandIn(rect); }
     // The bar's place: the pane's own right edge, over the rows and no taller than they are. Worked
     // out from the width as it is drawn, like everything else here, so that a pane on its way out
     // takes its bar with it rather than leaving one behind at the width it used to be.
-    D2D1_RECT_F BarBoxIn(const D2D1_RECT_F &r) const {
-        const D2D1_RECT_F band = BandIn(r);
+    RectF BarBoxIn(const RectF &r) const {
+        const RectF band = BandIn(r);
         const float right = r.left + Width() - kBarPad;
         return { right - ScrollBar::kSize, band.top, right, band.bottom };
     }
-    D2D1_RECT_F BarBox() const { return BarBoxIn(rect); }
+    RectF BarBox() const { return BarBoxIn(rect); }
     // Waking the bar, for the things the pane does to its own rows: a scroll it asked for, a choice
     // it followed, a band that moved under them. The pointer's own moves are the bar's -- it watches
     // the band from outside itself (ExternalRegion) and is woken by them without the pane in the
@@ -447,14 +447,14 @@ struct SideNav : Widget {
     // of rows it watches, and the range it is showing. In the pane's own space, which is also the
     // space a layout arranges a child in -- see NavLayout::Arrange, and Tick, which is the other
     // caller and the reason this is a method of the pane's own.
-    void PlaceBar(const D2D1_RECT_F &box) {
+    void PlaceBar(const RectF &box) {
         if (!scrollBar) return;
         // A pane that is being placed is a pane that has been arranged, and the first arrangement is
         // the first thing anything asks of it: see Prime, which is what makes a dump, a measurement and
         // a frame agree about a pane that comes up open.
         Prime();
         Build();
-        const D2D1_RECT_F band = BandIn(box);
+        const RectF band = BandIn(box);
         scrollBar->rect = BarBoxIn(box);
         // The rows' own strip, in the bar's own space: a move anywhere over them is a move over a
         // scrolling area, which is what an overlay bar is shown for. Not a hit-test area -- a click
@@ -491,7 +491,7 @@ struct SideNav : Widget {
     float CutTop() const { return scrolled; }
     float CutBottom() const {
         Build();
-        const D2D1_RECT_F band = Band();
+        const RectF band = Band();
         return contentH - scrolled - (band.bottom - band.top);
     }
     // How far the rows can be scrolled: their own height against the band's, and no more than
@@ -499,7 +499,7 @@ struct SideNav : Widget {
     // clamp is the whole of what keeps a row from being cut off at an end.
     float ScrollMax() const {
         Build();
-        const D2D1_RECT_F band = Band();
+        const RectF band = Band();
         return (std::max)(0.0f, contentH - (band.bottom - band.top));
     }
     // Scroll the least that puts a row wholly inside the band. The view follows the choice, and
@@ -507,7 +507,7 @@ struct SideNav : Widget {
     // pane the reader has scrolled where they want it is left alone while the row is in view.
     void BringIntoView(int i) {
         Build();
-        const D2D1_RECT_F band = Band();
+        const RectF band = Band();
         const float room = band.bottom - band.top;
         for (const Row &r : rows) {
             if (r.index != i || r.pinned) continue;
@@ -580,7 +580,7 @@ struct SideNav : Widget {
     bool ShowsToggle() const {
         return ownToggle && style != PaneStyle::Fixed && style != PaneStyle::Minimal;
     }
-    D2D1_RECT_F ToggleBox() const {
+    RectF ToggleBox() const {
         // Centred in the rail, and at the pane's own corner when a page has made the rail
         // narrower than the button: `Reserved()` leaves the wider of the two, so the corner is
         // inside the room the page gave up either way.
@@ -621,7 +621,7 @@ struct SideNav : Widget {
         // pane and the first of them sits exactly where a button would have been. A click on it
         // went nowhere at all: not a row, and not a button either.
         if (ShowsToggle() && Inside(ToggleBox(), x, y)) return -1;
-        const D2D1_RECT_F band = Band();
+        const RectF band = Band();
         for (const Row &r : rows) {
             if (r.index < 0 || y < r.top || y >= r.top + rowH) continue;
             // A row the scroll has carried out of the band is not there to be clicked, in the
@@ -639,7 +639,7 @@ struct SideNav : Widget {
     // Touch has a press without a hover and must still light the row before selection.
     int HotRow() const {
         if ((!hover && !pressed) || !enabled) return -1;
-        const D2D1_POINT_2F at = Cursor();
+        const PointF at = Cursor();
         return RowAt(at.x, at.y);
     }
     // Whether the words are beside the icons. Not a state of its own but the width, because a pane on
@@ -746,16 +746,15 @@ struct SideNav : Widget {
         // turn is taken and nothing is done with it, which is the same rule the drop-down's open
         // list follows -- the page moves for neither.
         if (ScrollMax() <= 0.0f) return true;
-        int lines = 3;
-        SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, &lines, 0);
-        if (lines == WHEEL_PAGESCROLL) lines = 6;
+        float lines = SystemWheelLines();
+        if (lines == 0) lines = 6;
         ScrollBy(-notches * (float)lines * (rowH + kRowGap));
         Invalidate();
         return true;
     }
 
     void OnClick() override {
-        const D2D1_POINT_2F at = Cursor();
+        const PointF at = Cursor();
         // An arrow is asked before the rows are: it is drawn over the row that is at that end,
         // and that row is not what the pointer can have meant by a click in the arrow's own box.
         // The scroll itself happened on the press, and the repeat is the timer's -- see OnPress.
@@ -798,7 +797,7 @@ struct SideNav : Widget {
     // Space and Enter. With `followsFocus` the choice has already caught up with the ring, so
     // this is what the arrow keys have arrived at; without it, this is what picks it up.
     void OnActivate() override { Select(followsFocus ? selected : ringRow); }
-    bool OnKey(WPARAM vk) override {
+    bool OnKey(KeyCode vk) override {
         if (vk != VK_UP && vk != VK_DOWN) return false;
         const int n = Selectable();
         if (n <= 0) return false;
@@ -848,7 +847,7 @@ struct SideNav : Widget {
         return false;
     }
     bool OverToggle() const {
-        const D2D1_POINT_2F at = Cursor();
+        const PointF at = Cursor();
         return Inside(ToggleBox(), at.x, at.y);
     }
     void Tick(float dt) override {
@@ -856,13 +855,13 @@ struct SideNav : Widget {
 
         // Peek first, since it is the only thing here that can change the target.
         if (style == PaneStyle::Peek) {
-            const ULONGLONG now = GetTickCount64();
+            const std::uint64_t now = TickMilliseconds();
             if (!hover || peekHeld) {
                 peeking = false;
                 if (!hover) { peekHeld = false; wasHover = false; }
             } else {
                 if (!wasHover) { wasHover = true; arrivedAt = now; }
-                if (!open && now - arrivedAt >= (ULONGLONG)(peekIn * 1000.0f)) {
+                if (!open && now - arrivedAt >= (std::uint64_t)(peekIn * 1000.0f)) {
                     // The pointer has taken the pane over from whatever a person asked for -- a
                     // close from a page's own button leaves the pointer free to rest on the rail
                     // while the pane is still on its way out. From here it is a peek, and a peek
@@ -1033,8 +1032,8 @@ struct SideNav : Widget {
         const int downRow = pressed ? HotRow() : -1;
         const float w    = Width();
         const float frac = wide.value;
-        const D2D1_RECT_F band = Band();
-        const D2D1_RECT_F box = { rect.left, rect.top, rect.left + w, rect.bottom };
+        const RectF band = Band();
+        const RectF box = { rect.left, rect.top, rect.left + w, rect.bottom };
         // How far the pane has grown past the room the page left for it, which is exactly how
         // far it is over the page -- and *only a pane that covers the page is over it at all*:
         // one that pushes is part of the layout, and the page's room is the width it asked for.
@@ -1088,9 +1087,8 @@ struct SideNav : Widget {
         // has not caught up with after the band has moved -- is not drawn over it. The button
         // above is painted before either clip, and the arrows live in the strips the band leaves
         // for them, so nothing that scrolls reaches a pinned part at all.
-        p.rt->PushAxisAlignedClip({ rect.left, band.top, rect.left + w, band.bottom },
-                                  D2D1_ANTIALIAS_MODE_ALIASED);
-        const D2D1_RECT_F footerClip = { rect.left, band.bottom, rect.left + w, rect.bottom };
+        p.PushClip({ rect.left, band.top, rect.left + w, band.bottom });
+        const RectF footerClip = { rect.left, band.bottom, rect.left + w, rect.bottom };
         bool footerClipped = false;
         const float iconX  = rect.left + (std::max)(12.0f, (RailW() - 20.0f) / 2);
         // Close to the icon, and not a second column: Windows' own panes put the label eight to
@@ -1099,11 +1097,11 @@ struct SideNav : Widget {
         for (const Row &r : rows) {
             if (r.pinned && !footerClipped) {
                 footerClipped = true;
-                p.rt->PopAxisAlignedClip();
-                p.rt->PushAxisAlignedClip(footerClip, D2D1_ANTIALIAS_MODE_ALIASED);
+                p.PopClip();
+                p.PushClip(footerClip);
             }
             const float top = r.top;
-            const D2D1_COLOR_F label = Fade(r.item->header ? c.textSecondary
+            const ColorF label = Fade(r.item->header ? c.textSecondary
                                                            : (enabled ? c.textPrimary
                                                                       : c.textDisabled),
                                             r.item->header ? frac : 1.0f);
@@ -1132,7 +1130,7 @@ struct SideNav : Widget {
                 // already chosen. Reaching for `controlBgPressed` instead put a wash of white where a
                 // wash of black had been, so over the light theme's own 0xF3F3F3 pane a pressed row
                 // came out a shade *lighter* than what it was drawn over. See `Palette::subtlePressed`.
-                const D2D1_COLOR_F back =
+                const ColorF back =
                     down ? (chosen ? c.subtleHover : c.subtlePressed)
                          : (lit && chosen ? c.subtlePressed : c.subtleHover);
                 p.FillRound({ rect.left + 4, top + 2, box.right - 4, top + rowH - 2 },
@@ -1159,14 +1157,13 @@ struct SideNav : Widget {
                 p.StrokeRound({ rect.left + 4, top + 2, box.right - 4, top + rowH - 2 },
                               metric::kRadiusControl, c.textPrimary, 2.0f);
         }
-        p.rt->PopAxisAlignedClip();
+        p.PopClip();
         // The bar and the lines are drawn outside both of those clips and inside the pane's own
         // band-to-bottom one: the bar belongs to a row that may be in either list, and a bar for
         // a row the scroll has carried out of the band has no business on the button above it.
         // The arrows come after that, out in the strips the band leaves for them, where nothing
         // else is drawn at all.
-        p.rt->PushAxisAlignedClip({ rect.left, band.top, rect.left + w, rect.bottom },
-                                  D2D1_ANTIALIAS_MODE_ALIASED);
+        p.PushClip({ rect.left, band.top, rect.left + w, rect.bottom });
         // The mark, under one clip for the whole pane while it travels: the band and the pinned
         // footer are two lists meeting at a line, and a mark crossing that line clipped to the
         // band would vanish into the footer's edge and come back out of it, which is a hole in
@@ -1184,13 +1181,13 @@ struct SideNav : Widget {
             // single one of those clips holds both, and cutting it at the line would tear a hole
             // in the middle of a move. For as long as that move takes, the whole pane is the clip.
             const bool item = (float)selected < (float)FooterAt();
-            const D2D1_RECT_F mark = (barCross && bar.Wants(MarkY()))
-                ? D2D1_RECT_F{ rect.left, band.top, rect.left + w, rect.bottom }
-                : (item ? D2D1_RECT_F{ rect.left, band.top, rect.left + w, band.bottom }
-                        : D2D1_RECT_F{ rect.left, band.bottom, rect.left + w, rect.bottom });
-            p.rt->PushAxisAlignedClip(mark, D2D1_ANTIALIAS_MODE_ALIASED);
+            const RectF mark = (barCross && bar.Wants(MarkY()))
+                ? RectF{ rect.left, band.top, rect.left + w, rect.bottom }
+                : (item ? RectF{ rect.left, band.top, rect.left + w, band.bottom }
+                        : RectF{ rect.left, band.bottom, rect.left + w, rect.bottom });
+            p.PushClip(mark);
             PaintBar(p, c);
-            p.rt->PopAxisAlignedClip();
+            p.PopClip();
         }
         const float cutTop = CutTop();
         const float cutBottom = CutBottom();
@@ -1206,7 +1203,7 @@ struct SideNav : Widget {
         }
         // The bar is not drawn here: it is a child, and the tree paints it over the rows -- which is
         // where this clip ends and what it is. Its fade is the pane's width; see NavLayout::Arrange.
-        p.rt->PopAxisAlignedClip();
+        p.PopClip();
         const float arrowF = 1.0f - (std::min)(1.0f, frac);
         if (arrowF > 0.0f) {
             if (cutTop > 0.5f)    PaintArrow(p, true,  arrowF * (std::min)(1.0f, cutTop / 4.0f));
@@ -1244,7 +1241,7 @@ private:
     // belongs to is what says which strip the mark has to be inside.
     bool RowShown(int i) const {
         Build();
-        const D2D1_RECT_F band = Band();
+        const RectF band = Band();
         const float mid = bar.Lo() + rowH / 2;
         if ((float)i >= (float)FooterAt()) return mid > band.bottom && mid < rect.bottom;
         return mid > band.top && mid < band.bottom;
@@ -1294,31 +1291,31 @@ private:
     bool AtArrow(float y, bool up) const {
         if (LabelsShown()) return false;
         if (up ? CutTop() <= 0.5f : CutBottom() <= 0.5f) return false;
-        const D2D1_RECT_F b = ArrowBox(up);
+        const RectF b = ArrowBox(up);
         return y >= b.top && y < b.bottom;
     }
     // Where an arrow is: at the end of the band, over the rows. A row behind an arrow is not a
     // row the pointer can mean, so the arrows are asked before the rows are -- see OnClick.
-    D2D1_RECT_F ArrowBox(bool up) const {
-        const D2D1_RECT_F band = Band();
-        return up ? D2D1_RECT_F{ band.left, band.top, band.right, band.top + 16.0f }
-                  : D2D1_RECT_F{ band.left, band.bottom - 16.0f, band.right, band.bottom };
+    RectF ArrowBox(bool up) const {
+        const RectF band = Band();
+        return up ? RectF{ band.left, band.top, band.right, band.top + 16.0f }
+                  : RectF{ band.left, band.bottom - 16.0f, band.right, band.bottom };
     }
     // A chevron, out of two lines. A path would be several Direct2D objects built per paint, and
     // the icon font's own chevron cannot be turned over: a glyph is drawn the way it is drawn.
     void PaintArrow(const Painter &p, bool up, float alpha) const {
-        const D2D1_RECT_F b = ArrowBox(up);
+        const RectF b = ArrowBox(up);
         const float cx = (b.left + b.right) / 2;
         const float y  = (b.top + b.bottom) / 2;
         const float ay = up ? y - 2.5f : y + 2.5f;     // the apex
         const float ey = up ? y + 2.5f : y - 2.5f;     // the two ends
-        const D2D1_COLOR_F col = Fade(p.pal->textSecondary, alpha);
-        p.rt->DrawLine({ cx - 5.0f, ey }, { cx, ay }, p.Brush(col), 1.6f);
-        p.rt->DrawLine({ cx, ay }, { cx + 5.0f, ey }, p.Brush(col), 1.6f);
+        const ColorF col = Fade(p.pal->textSecondary, alpha);
+        p.Line(cx - 5.0f, ey, cx, ay, col, 1.6f);
+        p.Line(cx, ay, cx + 5.0f, ey, col, 1.6f);
     }
     void PaintToggle(const Painter &p) const {
         const Palette &c = *p.pal;
-        const D2D1_RECT_F b = ToggleBox();
+        const RectF b = ToggleBox();
         const float f = (std::max)(toggleT, togglePressT);
         if (enabled && f > 0.0f)
             // The pane's toggle is a navigation item on the platform rather than a standard button:
@@ -1353,7 +1350,7 @@ inline Want NavLayout::Measure(const Room &room) const {
     return Want(Axis::Content(static_cast<SideNav *>(host_)->Reserved()), Axis::Fill());
 }
 
-inline void NavLayout::Arrange(const Room &room, const D2D1_RECT_F &box) {
+inline void NavLayout::Arrange(const Room &room, const RectF &box) {
     (void)room;
     // The pane's geometry is worked out from `rect`, which is the space it paints in; the bar is a
     // child, so it is arranged in the box instead -- the same geometry, in a space that starts at the

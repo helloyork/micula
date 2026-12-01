@@ -6,12 +6,62 @@ library can be: a minor version may break.
 
 ## [Unreleased]
 
+### Added
+
+- Optional Android debug icon-font input through `micula.iconFont`; default APKs,
+  release builds and the library AAR do not contain the private font asset.
+- Android C++ application factories, lifecycle hooks and weak cross-thread UI dispatch;
+  a native C++ demo and an experimental landscape AlasViewer host reuse shared pages.
+- Android C++ TextBox subset backed by system text services: multiline colored/bold
+  runs, UTF-16 selection mapping, copy/scroll and basic editing/commit callbacks.
+- Android tablet demo displays actual Micula draw FPS, average/maximum CPU draw
+  time and display refresh rate without forcing the retained tree to redraw.
+- Experimental Android Canvas/text backend, Kotlin View/DSL AAR and adaptive tablet demo,
+  plus portable value types and `micula::core`. Windows SDK types remain aliases on Windows.
+  Android is a subset; TextBox parity and desktop menus remain incomplete, and Linux
+  currently has core-only support. See `docs/portability.md` and `android/README.md`.
+- Android Kotlin NavigationView pages/footer and retained selection/pane state; the tablet
+  demo now follows the original settings example with card-based controls. The host clears
+  editing focus and requests IME dismissal when tapping outside a field or changing pages.
+
 ### Fixed
 
 - Context menus and their submenus follow the owner window while it moves.
 - Windows tooltips can describe disabled controls without making them interactive.
 
 - Disabled toggle switches retain a muted accent when switched on.
+
+- Android text indexing caches UTF-16 offsets per revision instead of rescanning
+  long logs for every styled range and selection callback. Native editors are
+  placed once per paint, hidden editors skip layout, and bounds reads during
+  painting reuse the host's node index.
+- Android animation frames follow vsync instead of adding a 16ms wait after
+  drawing; delayed non-animation timers retain their requested delay.
+- Android C++ TextBox adds independent `wordWrap` / `SetWordWrap`; disabling it
+  preserves explicit newlines and reuses text layout across viewport width changes.
+  Log samples use no wrap, resize continuously and accept live updates during
+  navigation animations. The temporary animation-time text/layout freeze is removed.
+  Read-only span sets are replaced together, and provisional height measurements
+  are cached; unwrapped height uses line counts without a wrapped-layout query.
+- Android multiline read-only text adds finger-drag inertia with touch-to-stop.
+  Console box-drawing glyphs keep monospace cells across font fallback, and CRLF
+  does not add a visible column; text, styles and selection indices are retained.
+- Android editors now draw their background, 1-DIP translucent outline and focused
+  bottom edge with Micula's Palette/Painter instead of an opaque native rectangle.
+  Native editing focus and pointer hover feed the shared visual states.
+- Android drop-down popup rows show their pressed fill while held without hover;
+  releasing/cancelling the press clears it. Windows drawing and wheel actions are unchanged.
+- Android forwards vertical pointer-wheel events to the widget under the pointer
+  and its scroll containers, including Shift state. Drop-down lists reuse the original
+  Windows wheel-to-select behavior, with Shift scrolling the list; no platform-specific
+  drop-down wheel behavior is introduced.
+- Android forwards pen/mouse hover to the shared pointer tree; SideNav press
+  feedback also works without prior hover on touch devices, including Windows.
+- Android icon text follows Painter's left alignment so pre-centered glyphs,
+  including the navigation toggle, are not shifted a second time.
+- Android uses the shared desktop design metrics again: 32-unit controls, 64-unit
+  minimum cards and 36-unit navigation rows. Native fields no longer add extra height.
+  An optional per-view icon font replaces the vector subset when supplied by the app.
 
 ## [0.13.0] - 2026-11-22
 

@@ -2,6 +2,10 @@
 
 #pragma once
 
+#ifdef __ANDROID__
+#include "backend/android/text_box.h"
+#else
+
 #include "window.h"
 #include "scroll_bar.h"
 #include "glyphs.h"   // the cross in the delete button
@@ -129,6 +133,10 @@ struct TextBox : Widget {
     // **The clear button, and it is the page's to ask for.** Off by default: a field is not always a
     // field whose value can be emptied by a click, and the ones that can say so.
     bool showClearButton = false;
+    bool plainText = false;  // Read-only display can reuse selection without an edit border.
+    bool clearButtonRequiresFocus = true;
+    Glyph clearGlyph = glyph::kClear;
+    std::function<void()> onClear;
     // What a screen reader is told it is -- the glyph says nothing out loud -- and a library has no
     // language, so the page puts its own word here.
     std::wstring clearLabel = L"Clear";
@@ -516,13 +524,13 @@ struct TextBox : Widget {
 
     // Fluent's text field padding: 11 DIPs each side, and the border's own DIP is what the clip is
     // inset by. See `Paint`.
-    float InnerLeft() const  { return rect.left + 11.0f; }
+    float InnerLeft() const  { return rect.left + (plainText ? 0.0f : 11.0f); }
     // **The text stops short of the clear button when it is there**, which is the difference between
     // the button and the bar: the bar lies over the text, because a field is as wide as it was given
     // and one that took a column of it would narrow the text on the frames it appeared -- and a button
     // that lay over the text would be a button over somebody's last character. WinUI's own button
     // takes a column of its template, and so does this one.
-    float InnerWidth() const { return Width(rect) - 22.0f - (ClearShown() ? ClearSize() : 0.0f); }
+    float InnerWidth() const { return Width(rect) - (plainText ? 0.0f : 22.0f) - (ClearShown() ? ClearSize() : 0.0f); }
     float InnerHeight() const { return Height(rect) - 2.0f; }
 
     // --- the clear button -------------------------------------------------------------------------
@@ -544,7 +552,7 @@ struct TextBox : Widget {
     // wraps is a field somebody is writing in, and a button that empties it is not what a hand is
     // looking for there -- so WinUI shows none, and neither does this.
     bool ClearShown() const {
-        if (!showClearButton || !clearButton || !enabled || readOnly || !focus) return false;
+        if (!showClearButton || !clearButton || !enabled || readOnly || (clearButtonRequiresFocus && !focus)) return false;
         if (Wraps() || text.empty()) return false;
         Surface *w = surface();
         if (!w) return false;
@@ -584,6 +592,7 @@ struct TextBox : Widget {
     // exactly where a single-line field puts its text. Every line after it is one row lower, so the
     // box grows downwards and the text does not move.
     float FirstLineTop(float rowH) const {
+        if (plainText) return rect.top + 1;
         const float box = Height(rect) - (float)(Rows() - 1) * rowH;
         return rect.top + (box - rowH) * 0.5f;
     }
@@ -1454,11 +1463,13 @@ struct TextBox : Widget {
         // a different pigment, and mixing it straight in put #8F8F8F at 38% halfway
         // through -- grey that the page shows through, compositing brighter than either
         // end. See `MixOver`.
-        p.FillRound(rect, metric::kRadiusControl,
+        if (!plainText) {
+            p.FillRound(rect, metric::kRadiusControl,
                     !enabled ? c.controlBg
                              : MixOver(Mix(c.controlBg, c.controlBgHover, hoverT),
                                        c.controlBgInput, focusT));
-        p.StrokeRound(rect, metric::kRadiusControl, c.controlStroke);
+            p.StrokeRound(rect, metric::kRadiusControl, c.controlStroke);
+        }
         // The accent underline, **whole, the moment the field takes focus.**
         //
         // It used to grow out of the centre, which is Material Design's text field and
@@ -1479,7 +1490,7 @@ struct TextBox : Widget {
         Resolve(false);
         const bool bad = validation == Validation::Invalid;
         const bool lit = hasKeyboard && enabled && (bad || showAccentUnderline);
-        p.Line(rect.left + metric::kRadiusControl, rect.bottom - 1,
+        if (!plainText) p.Line(rect.left + metric::kRadiusControl, rect.bottom - 1,
                rect.right - metric::kRadiusControl, rect.bottom - 1,
                bad ? c.bad
                    : (hasKeyboard && enabled && showAccentUnderline ? c.accent : c.controlStrokeBottom),
@@ -1632,6 +1643,7 @@ struct ClearButton : Widget {
     TextBox *field = nullptr;
 
     int AccessibleType() const override { return UIA_ButtonControlTypeId; }
+    bool AccessibleActionable() const override { return true; }
     // The glyph says nothing out loud, so the field's `clearLabel` is what it is called.
     const wchar_t *AccessibleName() const override {
         return field && !field->clearLabel.empty() ? field->clearLabel.c_str() : L"Clear";
@@ -1639,7 +1651,11 @@ struct ClearButton : Widget {
     // **A glyph is not text and the pointer over it is over a button**: WinUI sets an arrow over its
     // own delete button rather than leaving the field's I-beam, and this is that.
     bool TextCursor() const override { return false; }
-    void OnClick() override { if (field) field->Clear(); }
+    void OnClick() override {
+        if (!field || !enabled || !field->enabled || field->readOnly || field->text.empty()) return;
+        field->Clear();
+        if (field->onClear) field->onClear();
+    }
 
     void Paint(const Painter &p) override {
         const Palette &c = *p.pal;
@@ -1650,10 +1666,11 @@ struct ClearButton : Widget {
                         Fade(Mix(c.subtleHover, c.subtlePressed, pressT), hoverT));
         // Centred by measuring the glyph, because the icon format aligns leading like every other
         // format and a glyph is not a paragraph.
-        const float gw = p.MeasureWidth(glyph::kClear, p.font->icon);
+        const auto glyph = field->clearGlyph;
+        const float gw = p.MeasureWidth(glyph, p.font->icon);
         const D2D1_RECT_F box = { rect.left + (Width(rect) - gw) * 0.5f, rect.top,
                                   rect.left + (Width(rect) + gw) * 0.5f, rect.bottom };
-        p.Text(glyph::kClear, box, p.font->icon,
+        p.Text(glyph, box, p.font->icon,
                enabled ? (hoverT > 0.0f ? c.textPrimary : c.textSecondary) : c.textDisabled);
     }
 };
@@ -1711,3 +1728,4 @@ inline TextBox::TextBox() {
 }
 
 }  // namespace micula
+#endif // __ANDROID__

@@ -15,7 +15,7 @@ namespace micula {
 // page has words in, and a page that wants the title size says so by being the page title.
 enum class TextRole { Body, Strong, Caption, Subtitle };
 
-inline IDWriteTextFormat *FormatOf(const Fonts &f, TextRole role) {
+inline TextFormat *FormatOf(const Fonts &f, TextRole role) {
     switch (role) {
     case TextRole::Strong:   return f.bodyStrong;
     case TextRole::Caption:  return f.caption;
@@ -61,7 +61,7 @@ struct Label : Widget {
 
     micula::Want Measure(const Room &room) const override {
         const Fonts *f = room.fonts;
-        IDWriteTextFormat *fmt = FormatOf(*f, role);
+        TextFormat *fmt = FormatOf(*f, role);
         if (wrap)
             return micula::Want(Axis::Fill(),
                                 Axis::Content(f->WrappedHeight(fmt, text, room.width)));
@@ -69,8 +69,8 @@ struct Label : Widget {
     }
 
     void Paint(const Painter &p) override {
-        const D2D1_COLOR_F fg = secondary ? p.pal->textSecondary : p.pal->textPrimary;
-        IDWriteTextFormat *fmt = FormatOf(*p.font, role);
+        const ColorF fg = secondary ? p.pal->textSecondary : p.pal->textPrimary;
+        TextFormat *fmt = FormatOf(*p.font, role);
         if (wrap) p.TextWrapped(text, rect, fmt, fg, false, true);
         else      p.Text(text, rect, fmt, fg);
     }

@@ -5,7 +5,7 @@
 // difference is when it runs -- when the window arranges, with the room the host really has, and
 // never while a message is being handled, which is the part of the old model that hurt.
 //
-//     page->SetLayout(new CustomLayout([](Widget *host, const Room &room, const D2D1_RECT_F &box) {
+//     page->SetLayout(new CustomLayout([](Widget *host, const Room &room, const RectF &box) {
 //         float y = box.top;
 //         for (auto &child : host->children) {
 //             child->rect = { box.left, y, box.right, y + room.spec->controlH };
@@ -24,11 +24,11 @@
 namespace micula {
 
 struct CustomLayout : Layout {
-    using ArrangeFn = std::function<void(Widget *host, const Room &room, const D2D1_RECT_F &box)>;
+    using ArrangeFn = std::function<void(Widget *host, const Room &room, const RectF &box)>;
 
     explicit CustomLayout(ArrangeFn fn) : arrange(std::move(fn)) {}
 
-    void Arrange(const Room &room, const D2D1_RECT_F &box) override {
+    void Arrange(const Room &room, const RectF &box) override {
         if (arrange) arrange(host_, room, box);
     }
 

@@ -24,7 +24,7 @@ struct CardGroupSlot : View {
 
     explicit CardGroupSlot(Card *value) : card(Widget::Add(value)) {}
     bool Clips() const override { return true; }
-    D2D1_RECT_F ClipBox() const override { return { rect.left, paintFirst, rect.right, paintLast }; }
+    RectF ClipBox() const override { return { rect.left, paintFirst, rect.right, paintLast }; }
     bool Covers(float x, float y) const override {
         return Inside(rect, x, y) && Inside(ClipBox(), x, y);
     }
@@ -40,7 +40,7 @@ struct CardGroupLayout : Layout {
     float arrangedWidth = -1, arrangedRadius = -1, arrangedSpacing = -1;
     bool arrangedConnected = false;
     Want Measure(const Room &room) const override;
-    void Arrange(const Room &room, const D2D1_RECT_F &box) override;
+    void Arrange(const Room &room, const RectF &box) override;
     void Tick(float dt) override;
 };
 
@@ -89,7 +89,7 @@ struct CardGroup : View {
         InvalidateLayout();
     }
     bool Clips() const override { return true; }
-    D2D1_RECT_F ClipBox() const override {
+    RectF ClipBox() const override {
         const auto &at = placed ? drawn : rect;
         return { rect.left, rect.top, rect.left + Width(at), rect.top + Height(at) };
     }
@@ -206,7 +206,7 @@ inline Want CardGroupLayout::Measure(const Room &room) const {
     return Want(Axis::Fill(), Axis::Content(height));
 }
 
-inline void CardGroupLayout::Arrange(const Room &room, const D2D1_RECT_F &box) {
+inline void CardGroupLayout::Arrange(const Room &room, const RectF &box) {
     auto *group = static_cast<CardGroup *>(host_);
     Room inner = room;
     inner.width = Width(box);
@@ -339,13 +339,13 @@ struct CardExpanderHeader : Card {
 
     bool Focusable() const override { return true; }
     void OnClick() override;
-    bool OnKey(WPARAM key) override;
+    bool OnKey(KeyCode key) override;
     int AccessibleType() const override { return UIA_ButtonControlTypeId; }
     bool AccessibleActionable() const override { return true; }
     int AccessibleExpanded() const override;
     bool AccessibleWritable() const override { return true; }
     bool AccessibleSetExpanded(bool open) override;
-    D2D1_COLOR_F Background(const Palette &c) const override {
+    ColorF Background(const Palette &c) const override {
         return Mix(Mix(c.cardBg, c.controlBgHover, hoverT), c.controlBgPressed, pressT);
     }
     void Paint(const Painter &p) override;
@@ -358,7 +358,7 @@ struct CardExpanderItems : CardGroup {
 
 struct CardExpanderLayout : Layout {
     Want Measure(const Room &room) const override;
-    void Arrange(const Room &room, const D2D1_RECT_F &box) override;
+    void Arrange(const Room &room, const RectF &box) override;
 };
 
 struct CardExpander : View {
@@ -406,7 +406,7 @@ struct CardExpander : View {
     }
     bool Clips() const override { return true; }
     void OnGeometryChanged() override { items->OnGeometryChanged(); }
-    D2D1_RECT_F ClipBox() const override {
+    RectF ClipBox() const override {
         // PaintTree already translates the origin. Only the drawn size goes on here.
         const auto &at = placed ? drawn : rect;
         return { rect.left, rect.top, rect.left + Width(at), rect.top + Height(at) };
@@ -444,7 +444,7 @@ inline Want CardExpanderLayout::Measure(const Room &room) const {
     return Want(Axis::Fill(), Axis::Content(header + body + (body > 0 ? group->items->GroupLayout().spacing : 0)));
 }
 
-inline void CardExpanderLayout::Arrange(const Room &room, const D2D1_RECT_F &box) {
+inline void CardExpanderLayout::Arrange(const Room &room, const RectF &box) {
     auto *group = static_cast<CardExpander *>(host_);
     Room inner = room;
     inner.width = (std::max)(0.0f, box.right - box.left);
@@ -464,7 +464,7 @@ inline void CardExpanderLayout::Arrange(const Room &room, const D2D1_RECT_F &box
 }
 
 inline void CardExpanderHeader::OnClick() { if (enabled) owner->SetExpanded(!owner->Expanded()); }
-inline bool CardExpanderHeader::OnKey(WPARAM key) {
+inline bool CardExpanderHeader::OnKey(KeyCode key) {
     if (!enabled || (key != VK_LEFT && key != VK_RIGHT)) return false;
     owner->SetExpanded(key == VK_RIGHT);
     return true;
@@ -481,15 +481,14 @@ inline void CardExpanderHeader::Paint(const Painter &p) {
         ? std::clamp(owner->Reveal() / (Height(owner->items->rect) + owner->BodyGap()), 0.0f, 1.0f) : 0.0f;
     const float x = rect.right - layout->spec.cardPad - 12.0f;
     const float y = (rect.top + rect.bottom) * 0.5f;
-    D2D1::Matrix3x2F before;
-    p.rt->GetTransform(&before);
-    p.rt->SetTransform(D2D1::Matrix3x2F::Rotation(180.0f * amount, D2D1::Point2F(x, y)) * before);
+    const auto before = p.Save();
+    p.Rotate(180.0f * amount, x, y);
     p.Text(glyph::kChevronDown, { x - 8.0f, y - 10.0f, x + 8.0f, y + 10.0f }, p.font->icon,
            enabled ? p.pal->textPrimary : p.pal->textDisabled);
-    p.rt->SetTransform(before);
+    p.Restore(before);
     if (ShowFocusRing())
         p.Panel({ rect.left + 2, rect.top + 2, rect.right - 2, rect.bottom - 2 },
-                { radius, radius, radius, radius }, D2D1::ColorF(0, 0.0f), p.pal->textPrimary,
+                { radius, radius, radius, radius }, Rgba(0, 0, 0, 0), p.pal->textPrimary,
                 edge::kAll, 2.0f);
 }
 

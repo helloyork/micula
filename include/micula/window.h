@@ -1,3 +1,8 @@
+#if defined(__ANDROID__)
+#include "backend/android/window.h"
+#elif !defined(_WIN32)
+#error "Micula GUI currently supports Windows and Android. Use micula/core.h for the portable core."
+#else
 // Micula / window.h
 //
 // A Windows 11 window: Mica behind it, Direct2D on top of DirectComposition, and no
@@ -439,6 +444,58 @@ struct Painter {
     const Fonts   *font = nullptr;
     const Palette *pal  = nullptr;
 
+    // Backend-neutral primitives used by the shared controls. Native fields above
+    // remain available to existing Windows custom painting code.
+    D2D1::Matrix3x2F Save() const { D2D1::Matrix3x2F m; rt->GetTransform(&m); return m; }
+    void Restore(const D2D1_MATRIX_3X2_F &m) const { rt->SetTransform(m); }
+    void Rotate(float degrees, float x, float y) const {
+        rt->SetTransform(D2D1::Matrix3x2F::Rotation(degrees, D2D1::Point2F(x, y)) *
+                         Save());
+    }
+    void Scale(float x, float y, float cx, float cy) const {
+        rt->SetTransform(D2D1::Matrix3x2F::Scale(x, y, D2D1::Point2F(cx, cy)) *
+                         Save());
+    }
+    void PushClip(const RectF &r) const { rt->PushAxisAlignedClip(r, D2D1_ANTIALIAS_MODE_ALIASED); }
+    void PopClip() const { rt->PopAxisAlignedClip(); }
+    void FillEllipse(float x, float y, float rx, float ry, const ColorF &c) const {
+        rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(x, y), rx, ry), Brush(c));
+    }
+    void StrokeEllipse(float x, float y, float rx, float ry, const ColorF &c, float w = 1) const {
+        rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(x, y), rx, ry), Brush(c), w);
+    }
+    void Arc(float x, float y, float r, float start, float sweep, const ColorF &c, float w) const {
+        if (sweep <= 0) return;
+        // Graphics owns one factory for the process; its stroke style has that lifetime.
+        static ID2D1StrokeStyle *round = nullptr;
+        ID2D1Factory *factory = nullptr;
+        rt->GetFactory(&factory);
+        if (!factory) return;
+        if (!round) factory->CreateStrokeStyle(D2D1::StrokeStyleProperties(
+            D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND,
+            D2D1_LINE_JOIN_ROUND), nullptr, 0, &round);
+        if (sweep >= 360) {
+            rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(x, y), r, r), Brush(c), w, round);
+        } else {
+            ID2D1PathGeometry *path = nullptr;
+            ID2D1GeometrySink *sink = nullptr;
+            if (SUCCEEDED(factory->CreatePathGeometry(&path)) && path &&
+                SUCCEEDED(path->Open(&sink)) && sink) {
+                auto point = [&](float a) { a *= 3.14159265f / 180;
+                    return D2D1::Point2F(x + r * std::cos(a), y + r * std::sin(a)); };
+                sink->BeginFigure(point(start), D2D1_FIGURE_BEGIN_HOLLOW);
+                sink->AddArc(D2D1::ArcSegment(point(start + sweep), D2D1::SizeF(r, r), 0,
+                    D2D1_SWEEP_DIRECTION_CLOCKWISE,
+                    sweep > 180 ? D2D1_ARC_SIZE_LARGE : D2D1_ARC_SIZE_SMALL));
+                sink->EndFigure(D2D1_FIGURE_END_OPEN);
+                if (SUCCEEDED(sink->Close())) rt->DrawGeometry(path, Brush(c), w, round);
+            }
+            if (sink) sink->Release();
+            if (path) path->Release();
+        }
+        factory->Release();
+    }
+
     ID2D1Brush *Brush(const D2D1_COLOR_F &c) const { br->SetColor(c); return br; }
 
     void Fill(const D2D1_RECT_F &r, const D2D1_COLOR_F &c) const {
@@ -737,98 +794,7 @@ struct Layer;
 // The rectangle stops at the caption bar, and that now needs no arithmetic: a layer is added to the
 // widget it covers, and that widget starts below the caption. Dragging the window, double-clicking
 // the caption and the Windows 11 snap-layout flyout therefore all keep working with a modal open.
-struct Layer : Widget {
-    bool modal = true;
-    bool lightDismiss = false;
-    bool smoke = false;
-    // Esc closes it: the window offers Esc to the top layer before the page's cancel. A layer that
-    // must not be closed this way -- a dialog with a job still running -- says so.
-    bool escape = true;
-    // The dim's own alpha, over black. A dialog that wants to be the only thing on screen turns it
-    // up; a suggestion can turn it down.
-    float smokeAlpha = 0.14f;
-
-    std::function<void()> onDismiss;
-
-    // A layer arrives rather than appearing, and leaves the same way: the whole of it fades up over
-    // `motion::kFast` and back down over the same, the dim with it. `kFast` rather than `kNormal`,
-    // which is what a page and a flyout take: those are watched, and this is *read* -- the panel is
-    // legible well before the fade is over.
-    //
-    // The fade is the *window's* work: it paints everything a layer is, as one group, through one
-    // opacity layer, which is what a group needs -- fading each widget on its own would show the
-    // page through the gaps between them and come out darker where two overlap.
-    //
-    // The track starts on its target, and `Arrival()` answers 1 for as long as the animation switch
-    // is off -- so with animations off the layer is drawn whole on the first frame that asks for
-    // it, with no invisible frame in between.
-    float Arrival() const { return Animations() ? arrive.value : (leaving ? 0.0f : 1.0f); }
-    bool leaving = false;
-    motion::Track arrive{};
-    Layer() { arrive.To(1.0f); }
-
-    bool Leaving() const { return leaving; }
-    bool HasLeft() const { return leaving && !arrive.Wants(arrive.to); }
-
-    bool Animating() const override { return Widget::Animating() || arrive.Wants(arrive.to); }
-    void Tick(float dt) override {
-        Widget::Tick(dt);
-        arrive.Step(dt, motion::kFast);
-    }
-
-    // The part of the layer that is the layer's own content. A click in `rect` that is not in this
-    // is a click on the dim, which is what light-dismissing is. The default is the whole rectangle
-    // -- a layer with no dim, and so nothing to miss.
-    virtual D2D1_RECT_F Body() const { return rect; }
-
-    // Ask it to go away. `onDismiss` fires at once rather than at the end of the fade, and that is
-    // the point of the fence: what the page keeps is the page's own state, and a page that has been
-    // told can put the focus somewhere sensible while the layer is still on its way out. The fade
-    // runs on, and the window drops the subtree when it is over.
-    void Close();
-
-    // A click that missed. This is where light-dismissing actually happens, and it has to be here:
-    // a layer *covers* the page, so a click that misses its content lands on the layer itself
-    // rather than on a control beside it.
-    void OnPress(float x, float y) override {
-        if (!lightDismiss || !onDismiss) return;
-        if (!Inside(Body(), x, y)) Close();
-    }
-
-    // The click missed what the layer put on screen, or the window was deactivated: for a layer
-    // that light-dismisses, that is a dismissal.
-    void Dismiss() override {
-        if (lightDismiss && onDismiss) Close();
-    }
-
-    void Paint(const Painter &p) override {
-        if (smoke) p.Fill(rect, Rgb(0x000000, smokeAlpha));
-    }
-
-    // Where this layer goes is `Widget::Cover`, which the tree asks of every child that answered
-    // `AsLayer` here: the default is the whole of the widget it was added to, and a layer that is a
-    // box of its own rather than a cover -- a tip -- overrides it. Nothing in between: a layer takes
-    // no place in its host's layout, so nothing else arranges one.
-
-    // What Tab walks while this is open, in order. Empty leaves the page's own order alone, which
-    // is right for a layer that is only a picture.
-    virtual std::vector<Widget *> FocusRing() { return {}; }
-    // Enter, when nothing in the layer holds the focus. The page's `OnDefaultAction()` is what is
-    // left after this.
-    virtual Widget *DefaultButton() { return nullptr; }
-
-    // Esc, offered by the window to the top layer first. True means it was taken.
-    bool Escape() {
-        // On its way out already: Esc is answered rather than passed on, or the page's cancel --
-        // usually "close the window" -- would get it from a dialog that is visibly already gone.
-        if (leaving) return true;
-        if (!escape || !onDismiss) return false;
-        Close();
-        return true;
-    }
-
-    Layer *AsLayer() override { return this; }
-};
+#include "backend/layer.inc"
 
 // The window used to walk its *widgets* instead and ask each one `OnTimer(id)`, which required
 // any owner to be in that list: a scroll bar inside a drop-down is not, so its timers arrived
@@ -874,6 +840,7 @@ private:
 // through `pal` and `fonts`. What is per surface is the swap chain and the few objects that draw into
 // it -- which is all a second window costs.
 struct Surface {
+    bool Ready() const { return hwnd != nullptr; }
     HWND hwnd = nullptr;
     UINT dpi  = 96;
     // **Whether the caller is the thread that owns this surface** -- the one that made the window and
@@ -2253,80 +2220,6 @@ inline LRESULT Window::CaptionHitTest(POINT screen) const {
     return HTCLIENT;
 }
 
-inline Layer *Surface::LeavingLayer() { return LeavingIn(content.get()); }
-
-inline Layer *Surface::LeavingIn(Widget *w) {
-    if (!w) return nullptr;
-    if (Layer *l = w->AsLayer()) {
-        if (l->Leaving()) return l;
-    }
-    for (const auto &child : w->children)
-        if (Layer *l = LeavingIn(child.get())) return l;
-    return nullptr;
-}
-
-inline Widget *Surface::HitTest(float x, float y) {
-    // One fade's worth of "no": while a layer is on its way out, nothing answers the pointer. What
-    // is being dismissed is not a place to be pressed again, the controls on it are on their way to
-    // being gone, and the page under it was not clickable a moment ago either.
-    if (LeavingLayer()) return nullptr;
-    return content ? HitTestIn(content.get(), x, y) : nullptr;
-}
-
-// The last child that covers the point, depth first: the reverse of the order it is painted in, so
-// whatever is drawn on top is whatever the click reaches. A modul layer covers the page by
-// construction, so a click that misses its contents finds the layer itself and stops there -- there
-// is no "under it" to reach, which is the whole of what modal means here.
-//
-// `x, y` arrive in the space `w`'s *rect* is measured in, and the first thing this does is take the
-// point into `w`'s own space -- the space its children's rectangles are in -- by our own origin.
-// Painting does the same thing from the other end, adding each widget's origin as it goes down, and
-// the two walks agreeing about it is the whole of what makes a click land on what is under the
-// pointer. Leaving it out is what made every click read as thirty-two DIPs below where it was made:
-// the page's own origin is the caption bar, and nothing was taking it off.
-inline Widget *Surface::HitTestIn(Widget *w, float x, float y, bool for_hover) {
-    const D2D1_RECT_F self = w->placed ? w->drawn : w->rect;
-    x -= self.left;
-    y -= self.top;
-    for (auto it = w->children.rbegin(); it != w->children.rend(); ++it) {
-        Widget *child = it->get();
-        if (!child->visible || (!child->enabled && (!for_hover || child->tips.empty()))) continue;
-        // The point in the child's arranged space, and then in its own space. A widget on its way
-        // somewhere is reached where it *looks*: the same difference between where it was arranged
-        // and where it is drawn that painting puts on is taken off here.
-        const D2D1_RECT_F where = child->placed ? child->drawn : child->rect;
-        if (!child->Covers(x - (where.left - child->rect.left), y - (where.top - child->rect.top)))
-            continue;
-        // **A container answers for itself where the point is outside its window, and for nothing under
-        // it.** What is not shown is not the reader's: a row a container is not showing -- one that is
-        // still under the reveal of a panel arriving here -- is not a row a click can choose. A layer is
-        // the other way round and the reason this returns the container rather than ignoring it: a flyout
-        // covers the page, so a click outside the panel it is holding is a click the flyout has to hear,
-        // and light dismissing is what it hears it as. See Widget::Clips.
-        if (child->Clips() &&
-            !Inside(child->ClipBox(), x - (where.left - child->rect.left),
-                    y - (where.top - child->rect.top)))
-            return child;
-        if (child->enabled)
-            if (Widget *deep = HitTestIn(child, x, y, for_hover)) return deep;
-        return child;
-    }
-    return nullptr;
-}
-
-// Where a widget's own space begins in the client area: the accumulated origins of the widgets
-// above it. The root's rectangle is in client coordinates -- that is what the arrange pass gives it
-// -- so the walk starts at the widget's parent.
-inline D2D1_POINT_2F Surface::OriginOf(const Widget *w) const {
-    float x = 0.0f, y = 0.0f;
-    for (const Widget *at = w ? w->parent : nullptr; at; at = at->parent) {
-        const D2D1_RECT_F r = at->placed ? at->drawn : at->rect;
-        x += r.left;
-        y += r.top;
-    }
-    return D2D1::Point2F(x, y);
-}
-
 inline RECT Surface::ScreenBox(const Widget *w) const {
     return ScreenBox(w, w ? w->rect : D2D1_RECT_F{});
 }
@@ -2402,53 +2295,6 @@ inline Layer *Surface::TopLayerIn(Widget *w) {
     return nullptr;
 }
 
-inline void Layer::Close() {
-    if (leaving) return;
-    leaving = true;
-    // The focus goes before the page is told, so that whatever the page does about it wins and no
-    // caret is left in a control that is on its way out. Everything else the layer owns is its own
-    // subtree, which fades with it and is dropped with it -- what used to be marked with
-    // `leavingWith` and hunted for in a flat list.
-    if (Surface *w = surface()) {
-        if (w->focused && Holds(w->focused)) w->SetFocusTo(nullptr);
-    }
-    if (Animations()) {
-        arrive.To(0.0f);
-    } else {
-        // Nothing to watch: gone now. `visible` false rather than a fade of no frames, so that
-        // nothing waits for a fade that is never going to run.
-        arrive.Set(0.0f);
-        visible = false;
-    }
-    if (onDismiss) onDismiss();
-}
-
-inline void Surface::DropGoneLayers() {
-    if (content) DropGoneIn(content.get());
-}
-
-inline void Surface::DropGoneIn(Widget *w) {
-    for (size_t i = 0; i < w->children.size(); ) {
-        Widget *child = w->children[i].get();
-        Layer *l = child->AsLayer();
-        if (!l || !l->HasLeft()) {
-            DropGoneIn(child);
-            i++;
-            continue;
-        }
-        // A layer that has finished leaving takes its whole subtree with it: what came out with a
-        // layer is its children now, so there is nothing to mark and nothing to hunt for. One at a
-        // time, so that a second layer still fading is not taken with it.
-        if (focused && child->Holds(focused)) focused = nullptr;
-        if (capture && child->Holds(capture)) capture = nullptr;
-        // Retired rather than deleted while a message is being dispatched: the page was told inside
-        // a callback of its own, and a page that kept a pointer to the layer has a live object to
-        // read until that message returns. See Surface::retired.
-        if (dispatchDepth > 0) retired.emplace_back(std::move(w->children[i]));
-        w->children.erase(w->children.begin() + (ptrdiff_t)i);
-    }
-}
-
 inline bool Surface::RefreshHover() {
     POINT pt = {};
     if (!GetCursorPos(&pt)) return false;
@@ -2480,18 +2326,7 @@ inline bool Surface::RefreshHover() {
 // point of doing it from the tick is that the widget which is *not* under the pointer has to be told
 // so whether or not it ever heard about a move: a page can change shape under a pointer that has not
 // moved at all.
-inline bool Surface::SetHover(Widget *w, Widget *over) {
-    bool changed = false;
-    for (const auto &child : w->children) {
-        const bool now = (child.get() == over);
-        if (child->hover != now) {
-            child->hover = now;
-            changed = true;
-        }
-        if (SetHover(child.get(), over)) changed = true;
-    }
-    return changed;
-}
+#include "backend/pointer_tree.inc"
 
 // The pointer is over `over`, or over nothing when that is null. The tree is told by `SetHover`, the
 // surface remembers it, and whatever asked to hear about it hears about it -- in that order, because
@@ -2519,41 +2354,11 @@ inline bool Surface::HoverTo(Widget *over) {
 // what the hit test would have chosen at that point, or a control is told about moves that are not
 // over it. `x, y` are in the space `w`'s rect is measured in; the point goes into `w`'s own space
 // here, once, and the children are then handed points in theirs.
-inline bool Surface::SendMove(Widget *w, float x, float y, Widget *over) {
-    const D2D1_RECT_F self = w->placed ? w->drawn : w->rect;
-    x -= self.left;
-    y -= self.top;
-    bool tracks = false;
-    for (const auto &child : w->children) {
-        Widget *c = child.get();
-        if (!c->visible || !c->enabled) continue;
-        const D2D1_RECT_F where = c->placed ? c->drawn : c->rect;
-        const float px = x - (where.left - c->rect.left);
-        const float py = y - (where.top - c->rect.top);
-        // The same walk the hit test makes, and it has to be: a container that is not showing the point
-        // is not offered it, or a row under a reveal would light up before there is anything to light.
-        // The container itself is still offered it, which is what a scroll bar at the edge of a page
-        // hears the pointer through.
-        const bool shown = !c->Clips() || Inside(c->ClipBox(), px, py);
-        if ((c == over && shown) || (shown && Inside(c->ExternalRegion(), px, py))) {
-            c->OnPointerMove(px, py);
-            if (c->TracksPointer()) tracks = true;
-        }
-        if (shown && SendMove(c, x, y, over)) tracks = true;
-    }
-    return tracks;
-}
+// Implemented with the shared pointer tree walk in backend/pointer_tree.inc.
 
 // Everything puts away what it is showing -- an open list, a peeked pane. A walk rather than a
 // broadcast to a list, and the reason it is a broadcast at all is that a control cannot see a click
 // or a deactivation it did not get.
-inline void Surface::DismissIn(Widget *w) {
-    for (const auto &child : w->children) {
-        child->Dismiss();
-        child->hover = false;
-        DismissIn(child.get());
-    }
-}
 
 // The gesture that was in progress cannot finish: see `Surface::CancelCapture`.
 inline void Surface::CancelCapture() {
@@ -3079,107 +2884,7 @@ inline void Surface::GestureFinish() {
 // A node knows how to ask for things and the window knows what to do about them: an arrangement is
 // one walk of the whole tree, and there is no per-widget dirty flag to keep honest.
 
-inline void Widget::InvalidateLayout() {
-    if (Surface *w = surface()) w->layoutDirty = true;
-}
-
-inline void Widget::Invalidate() {
-    if (Surface *w = surface()) w->Invalidate();
-}
-
-inline void Widget::Remove(Widget *child) {
-    // A tree on its way down takes every node with it, and this is the one moment a removal is not a
-    // removal: the parent's vector of children is what is running this, and erasing from it is a write
-    // into memory it no longer owns. See Surface::tearingDown.
-    if (Surface *w = surface()) {
-        if (w->tearingDown) return;
-    }
-    for (size_t i = 0; i < children.size(); i++) {
-        if (children[i].get() != child) continue;
-        // **What the surface was holding on this subtree goes with it**, and it goes first, while the
-        // subtree is still there to be asked: the field the keyboard was in, the control the pointer has
-        // hold of, the row the pointer is over. Each of those is a pointer the surface keeps past this
-        // call, and the next frame reads it -- the caret, the drag, the tip that follows the pointer --
-        // so a subtree taken out with one of them still set is one the frame reads after it is gone. A
-        // layer that leaves does the same for the same reason: see DropGoneIn.
-        Surface *w = surface();
-        if (w) {
-            if (w->focused && child->Holds(w->focused)) w->SetFocusTo(nullptr);
-            if (w->capture && child->Holds(w->capture)) w->capture = nullptr;
-            if (w->hovered && child->Holds(w->hovered)) w->hovered = nullptr;
-        }
-        // Deferred while a message is being dispatched, and that is the whole of it: a control is
-        // allowed to take itself out from inside its own callback, and the closure running that
-        // callback lives in the block this would free. See Surface::retired.
-        if (w && w->dispatchDepth > 0) {
-            w->retired.emplace_back(std::move(children[i]));
-            children.erase(children.begin() + i);
-            return;
-        }
-        children.erase(children.begin() + i);
-        return;
-    }
-}
-
-inline D2D1_POINT_2F Widget::Cursor() const {
-    Surface *w = surface();
-    if (!w) return D2D1::Point2F(0.0f, 0.0f);
-    // The surface's own memory of the pointer rather than the cursor's position: see `Surface::pointerX`.
-    const D2D1_POINT_2F o = w->OriginOf(this);
-    return D2D1::Point2F(w->pointerX - o.x, w->pointerY - o.y);
-}
-
-inline D2D1_RECT_F Widget::VisibleArea() const {
-    Surface *w = surface();
-    if (!w || !w->content) return D2D1_RECT_F{ 0, 0, 0, 0 };
-    // **Every container above it that is a window onto its children, intersected**, with the page's own
-    // box as the one it starts from. The nearest of them alone is a box that something above it may
-    // already have cut: a control inside a list inside a panel being uncovered is inside all three, and
-    // the room it really has is the smallest of them. A control in a scrolling container that asked the
-    // page instead would be told it has room it does not have.
-    //
-    // In this widget's own space, which is the space its `rect` is written in: `OriginOf` is where a
-    // widget's rectangle is measured *from* in the client, so the difference between the two origins is
-    // what carries one space's rectangle into another.
-    const D2D1_POINT_2F mine = w->OriginOf(this);
-    const Widget *root = w->content.get();
-    const D2D1_POINT_2F at = w->OriginOf(root);
-    D2D1_RECT_F out = { root->rect.left + at.x - mine.x, root->rect.top + at.y - mine.y,
-                        root->rect.right + at.x - mine.x, root->rect.bottom + at.y - mine.y };
-    for (const Widget *box = this; box; box = box->parent) {
-        if (!box->Clips()) continue;
-        // The box is the one the window *shows*, which for a container that is showing only a part of
-        // itself is that part -- a control in a panel that is still arriving is told the room it can be
-        // reached in. See Widget::ClipBox.
-        const D2D1_POINT_2F there = w->OriginOf(box);
-        const D2D1_RECT_F r = box->ClipBox();
-        // ClipBox is in arranged space; PaintTree applies the widget's own glide translation too.
-        const auto &shown = box->placed ? box->drawn : box->rect;
-        const float dx = there.x - mine.x + shown.left - box->rect.left;
-        const float dy = there.y - mine.y + shown.top - box->rect.top;
-        const D2D1_RECT_F in = { r.left + dx, r.top + dy, r.right + dx, r.bottom + dy };
-        out.left = (std::max)(out.left, in.left);
-        out.top = (std::max)(out.top, in.top);
-        out.right = (std::max)(out.left, (std::min)(out.right, in.right));
-        out.bottom = (std::max)(out.top, (std::min)(out.bottom, in.bottom));
-    }
-    return out;
-}
-
-inline bool Widget::Seen() const {
-    // Nowhere to be unseen: a tree with no surface runs no frames at all, and a widget that is still
-    // being built would otherwise be quiet about its own animation.
-    if (!surface()) return true;
-    const D2D1_RECT_F seen = VisibleArea();
-    const D2D1_RECT_F box = placed ? drawn : rect;
-    return (std::max)(box.left, seen.left) < (std::min)(box.right, seen.right) &&
-           (std::max)(box.top, seen.top) < (std::min)(box.bottom, seen.bottom);
-}
-
-inline bool Widget::ShowFocusRing() const {
-    Surface *w = surface();
-    return focus && w && w->showFocusRing;
-}
+#include "backend/tree_host.inc"
 
 inline void Surface::SetFocusTo(Widget *w) {
     if (focused == w) return;
@@ -3237,16 +2942,6 @@ inline void Window::MoveFocus(int delta) {
 // were added -- a page no longer has to keep anything in step. A layer that is on its way out is not
 // in it: its ring is on its way to being gone, and Tab in the middle of a dismissal belongs to the
 // page that is about to be the only thing there.
-inline void Surface::CollectTab(Widget *w, std::vector<Widget *> &out) {
-    for (const auto &child : w->children) {
-        if (!child->visible || !child->enabled) continue;
-        if (Layer *l = child->AsLayer()) {
-            if (l->Leaving()) continue;
-        }
-        if (child->Focusable()) out.push_back(child.get());
-        CollectTab(child.get(), out);
-    }
-}
 
 // A composition string out of the context, as the wide characters it is made of. Both of the strings an
 // input method hands over are read this way, and neither can be read anywhere but here: the context belongs
@@ -6011,3 +5706,5 @@ inline void SetClipboardText(HWND owner, const std::wstring &s) {
 }
 
 }  // namespace micula
+
+#endif // __ANDROID__

@@ -1,0 +1,23 @@
+plugins { id 'com.android.library'; id 'org.jetbrains.kotlin.android' }
+android {
+    namespace 'dev.micula'
+    compileSdk 36
+    ndkVersion '27.2.12479018'
+    defaultConfig {
+        minSdk 26
+        consumerProguardFiles 'consumer-rules.pro'
+        ndk { abiFilters 'arm64-v8a', 'x86_64' }
+        externalNativeBuild { cmake {
+            targets 'micula_android'
+            arguments '-DANDROID_STL=c++_static'
+            cppFlags '-std=c++17 -Wall -Wextra'
+        } }
+    }
+    buildTypes {
+        debug { externalNativeBuild { cmake { arguments "-DMICULA_APPLICATION_DIR=${project.findProperty('micula.applicationDir') ?: file('../demo/cpp').absolutePath.replace('\\','/')}" } } }
+        release { externalNativeBuild { cmake { arguments "-DMICULA_APPLICATION_DIR=${project.findProperty('micula.applicationDir') ?: ''}" } } }
+    }
+    externalNativeBuild { cmake { path 'src/main/cpp/CMakeLists.txt'; version '3.22.1' } }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+    kotlinOptions { jvmTarget = '17' }
+}

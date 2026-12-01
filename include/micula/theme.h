@@ -42,35 +42,19 @@
 
 #include "glyphs.h"
 #include "version.h"
-#include <windows.h>
-
-// Before <d2d1.h>, and that ordering is the whole of it.
-//
-// windows.h defines `DrawText` as a macro rewriting it to DrawTextA or DrawTextW, and
-// d2d1.h declares `ID2D1RenderTarget::DrawText` with no guard against that. So the
-// method's real name depends on whether UNICODE happened to be defined when d2d1.h
-// was parsed -- an ANSI build gets `DrawTextA`, a Unicode one `DrawTextW`, and either
-// way the error at the call site names a method that "is not a member", pointing at
-// the wrong thing entirely.
-//
-// Undoing the macro here makes the method called DrawText in every configuration, so
-// the call sites in window.h are correct rather than correct-by-coincidence. Nothing
-// in Micula draws text with GDI; the Win32 function is still reachable by its real
-// name, DrawTextW, which is what the macro existed to hide.
-#undef DrawText
-
-#include <d2d1.h>
-#include <dwrite.h>
-// Only `Font::FromFile` needs it -- a font set builder is how a file becomes a collection without the
-// font being installed -- and the interfaces in it are asked for by name at runtime, so a machine
-// without them answers an empty font rather than failing to start.
+#include "platform.h"
+#ifdef _WIN32
 #include <dwrite_3.h>
+#endif
 
 #include <cmath>
 #include <string>
 #include <unordered_map>
+#include <memory>
 
+#ifdef _WIN32
 #pragma comment(lib, "dwrite.lib")
+#endif
 
 namespace micula {
 
@@ -82,12 +66,16 @@ namespace micula {
 // machine nobody has touched is light. Defaulting to dark on a missing value would
 // give a fresh install of Windows a dark window, which is the wrong way round.
 inline bool SystemUsesDarkTheme() {
+#ifdef _WIN32
     DWORD light = 1, size = sizeof(light);
     if (RegGetValueW(HKEY_CURRENT_USER,
                      L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
                      L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &light, &size) != ERROR_SUCCESS)
         return false;
     return light == 0;
+#else
+    return platform::SystemSettings().dark;
+#endif
 }
 
 // Which theme a window paints in: the machine's answer, or this program's own. Three states for the
@@ -153,7 +141,8 @@ inline ThemeMode ThemeSetting() { return detail::ThemeSlot(); }
 // title-bar colour, which on a machine with "show accent on title bars" off is a
 // neutral grey -- and a grey accent makes the primary button indistinguishable from
 // the secondary one, which is the one distinction this window cannot afford to lose.
-inline D2D1_COLOR_F SystemAccent(bool dark) {
+inline ColorF SystemAccent(bool dark) {
+#ifdef _WIN32
     BYTE pal[32] = {};
     DWORD size = sizeof(pal);
     const int want = dark ? 1 : 4;
@@ -165,6 +154,9 @@ inline D2D1_COLOR_F SystemAccent(bool dark) {
         return D2D1::ColorF(e[0] / 255.0f, e[1] / 255.0f, e[2] / 255.0f, 1.0f);
     }
     return D2D1::ColorF(0x0078D4);
+#else
+    (void)dark; return platform::SystemSettings().accent;
+#endif
 }
 
 // ---------------------------------------------------------------- the palette
@@ -189,26 +181,26 @@ inline D2D1_COLOR_F SystemAccent(bool dark) {
 struct Palette {
     bool dark = false;
 
-    D2D1_COLOR_F accent;
-    D2D1_COLOR_F accentHover;
-    D2D1_COLOR_F accentPressed;
-    D2D1_COLOR_F accentText;      // what reads on top of `accent`
+    ColorF accent;
+    ColorF accentHover;
+    ColorF accentPressed;
+    ColorF accentText;      // what reads on top of `accent`
     // The same pair for a button that has been turned off. Windows keeps two tokens of its
     // own for it, and neither is the disabled *text* colour -- see where they are filled in.
-    D2D1_COLOR_F accentDisabled;
-    D2D1_COLOR_F accentTextDisabled;
+    ColorF accentDisabled;
+    ColorF accentTextDisabled;
 
-    D2D1_COLOR_F windowBg;        // opaque fallback, used only when Mica was refused
-    D2D1_COLOR_F layerBg;         // a large region of page over the backdrop
-    D2D1_COLOR_F cardBg;          // a raised surface on the page
-    D2D1_COLOR_F cardStroke;
+    ColorF windowBg;        // opaque fallback, used only when Mica was refused
+    ColorF layerBg;         // a large region of page over the backdrop
+    ColorF cardBg;          // a raised surface on the page
+    ColorF cardStroke;
     // A flyout is not a card. It is *over* the page rather than part of it, and Windows
     // gives it an opaque surface of its own -- acrylic, with a solid fallback -- plus a
     // heavier border. Painting one in the card's colour (white at 5% in dark, at 70% in
     // light) leaves it see-through, so the page's own text reads through the list of
     // options; that is what it looked like until somebody said so.
-    D2D1_COLOR_F flyoutBg;
-    D2D1_COLOR_F flyoutStroke;
+    ColorF flyoutBg;
+    ColorF flyoutStroke;
     // A dialog's own contour, and heavier than a flyout's on purpose.
     //
     // Every elevation in Windows has a 1-DIP stroke -- see "Layering and elevation", where a dialog
@@ -218,51 +210,51 @@ struct Palette {
     // and the flyout's SurfaceStrokeColorFlyout at 5.78% is a line of 234 along a 249 panel: a
     // contour nobody can find. Sized here at Fluent's own secondary stroke, which is what a raised
     // surface's edge is allowed to be.
-    D2D1_COLOR_F dialogStroke;
-    D2D1_COLOR_F controlBg;       // button / input rest state
-    D2D1_COLOR_F controlBgHover;
-    D2D1_COLOR_F controlBgPressed;
-    D2D1_COLOR_F controlBgInput;      // a text field with the caret in it
-    D2D1_COLOR_F controlStroke;
-    D2D1_COLOR_F controlStrokeBottom;  // the 1px darker bottom edge Fluent controls have
-    D2D1_COLOR_F subtleHover;          // background a borderless button takes on hover
+    ColorF dialogStroke;
+    ColorF controlBg;       // button / input rest state
+    ColorF controlBgHover;
+    ColorF controlBgPressed;
+    ColorF controlBgInput;      // a text field with the caret in it
+    ColorF controlStroke;
+    ColorF controlStrokeBottom;  // the 1px darker bottom edge Fluent controls have
+    ColorF subtleHover;          // background a borderless button takes on hover
     // The step of the same family below it: what anything that hovers with `subtleHover` is filled
     // with while it is pressed -- a row of a list or a pane, a subtle button, a caption button. The
     // subtle fills are washes over the page rather than fills laid on another fill, which is why the
     // family matters: `controlBgPressed` is a wash of *white* in the light theme, and on a pane that
     // is nearly white it is nothing at all. See `MakePalette`.
-    D2D1_COLOR_F subtlePressed;
+    ColorF subtlePressed;
     // A scroll bar's two colours, both named by WinUI's ScrollBar template: the thumb and
     // the arrows are ControlStrongFillColorDefault, and the track that comes up under
     // them is AcrylicInAppFillColorDefault. Acrylic is a composition effect this window
     // cannot draw, so that one is the brush's own FallbackColor -- what WinUI shows too
     // when transparency effects are off.
-    D2D1_COLOR_F controlStrong;
-    D2D1_COLOR_F acrylicInApp;
+    ColorF controlStrong;
+    ColorF acrylicInApp;
 
-    D2D1_COLOR_F textPrimary;
-    D2D1_COLOR_F textSecondary;
-    D2D1_COLOR_F textDisabled;
+    ColorF textPrimary;
+    ColorF textSecondary;
+    ColorF textDisabled;
 
-    D2D1_COLOR_F ok;
-    D2D1_COLOR_F warn;
-    D2D1_COLOR_F bad;
-    D2D1_COLOR_F okBg;
-    D2D1_COLOR_F warnBg;
-    D2D1_COLOR_F badBg;
+    ColorF ok;
+    ColorF warn;
+    ColorF bad;
+    ColorF okBg;
+    ColorF warnBg;
+    ColorF badBg;
 };
 
-inline D2D1_COLOR_F Rgb(UINT32 hex, float a = 1.0f) { return D2D1::ColorF(hex, a); }
+inline ColorF Rgb(std::uint32_t hex, float a = 1.0f) { return {((hex >> 16) & 255) / 255.0f, ((hex >> 8) & 255) / 255.0f, (hex & 255) / 255.0f, a}; }
 
 // Nudge a colour towards white or black, for the hover and pressed states of the
 // accent button. Windows generates those from the accent the same way rather than
 // storing three separate values, and the palette only carries the one shade.
-inline D2D1_COLOR_F Shade(const D2D1_COLOR_F &c, float towardsWhite) {
+inline ColorF Shade(const ColorF &c, float towardsWhite) {
     const float t = towardsWhite;
     if (t >= 0)
-        return D2D1::ColorF(c.r + (1.0f - c.r) * t, c.g + (1.0f - c.g) * t,
+        return Rgba(c.r + (1.0f - c.r) * t, c.g + (1.0f - c.g) * t,
                             c.b + (1.0f - c.b) * t, c.a);
-    return D2D1::ColorF(c.r * (1.0f + t), c.g * (1.0f + t), c.b * (1.0f + t), c.a);
+    return Rgba(c.r * (1.0f + t), c.g * (1.0f + t), c.b * (1.0f + t), c.a);
 }
 
 // ---------------------------------------------------------------- animation
@@ -290,9 +282,13 @@ inline AnimationMode &ModeSlot() {
     return mode;
 }
 inline bool SystemAnimates() {
+#ifdef _WIN32
     BOOL on = TRUE;
     SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &on, 0);
     return on != FALSE;
+#else
+    return platform::SystemSettings().animations;
+#endif
 }
 inline bool &ResolvedSlot() {
     static bool on = SystemAnimates();
@@ -544,17 +540,17 @@ struct Span {
 // next one up, which differ in *alpha over the same white or black*. Mixing them is
 // mixing one colour's opacity, which is exactly what cross-fading it over the backdrop
 // would have produced.
-inline D2D1_COLOR_F Mix(const D2D1_COLOR_F &a, const D2D1_COLOR_F &b, float t) {
+inline ColorF Mix(const ColorF &a, const ColorF &b, float t) {
     if (t <= 0.0f) return a;
     if (t >= 1.0f) return b;
-    return D2D1::ColorF(a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t,
+    return Rgba(a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t,
                         a.b + (b.b - a.b) * t, a.a + (b.a - a.a) * t);
 }
 
 // The same colour, fainter. For fading one thing in or out where a layer would be the
 // heavier answer -- a line of text, a badge, a knob.
-inline D2D1_COLOR_F Fade(const D2D1_COLOR_F &c, float mul) {
-    return D2D1::ColorF(c.r, c.g, c.b, c.a * mul);
+inline ColorF Fade(const ColorF &c, float mul) {
+    return Rgba(c.r, c.g, c.b, c.a * mul);
 }
 
 // Two colours mixed across a *change of pigment*, for the one cross-fade in the platform
@@ -573,16 +569,16 @@ inline D2D1_COLOR_F Fade(const D2D1_COLOR_F &c, float mul) {
 // the alpha the blend ended up with. The result never leaves the range between the two
 // ends, because it is what compositing both of them over one backdrop and then cross-
 // fading *those* would have produced, without needing to know the backdrop.
-inline D2D1_COLOR_F MixOver(const D2D1_COLOR_F &a, const D2D1_COLOR_F &b, float t) {
+inline ColorF MixOver(const ColorF &a, const ColorF &b, float t) {
     if (t <= 0.0f) return a;
     if (t >= 1.0f) return b;
 
     const float wa = a.a * (1.0f - t);
     const float wb = b.a * t;
     const float sum = wa + wb;
-    if (sum <= 0.0f) return D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f);
+    if (sum <= 0.0f) return Rgba(0.0f, 0.0f, 0.0f, 0.0f);
 
-    return D2D1::ColorF((a.r * wa + b.r * wb) / sum,
+    return Rgba((a.r * wa + b.r * wb) / sum,
                         (a.g * wa + b.g * wb) / sum,
                         (a.b * wa + b.b * wb) / sum,
                         sum);
@@ -737,6 +733,7 @@ constexpr unsigned kAll    = 15u;
 // The fallback is plain Segoe UI, for Windows 10, which has neither optical size. The
 // check is made rather than assumed, because DirectWrite substitutes a missing family
 // silently -- see HasFamily.
+#ifdef _WIN32
 struct Fonts {
     IDWriteFactory *dw = nullptr;
 
@@ -964,7 +961,6 @@ inline bool HasGlyph(Glyph g) { return CurrentFonts().HasGlyph(g); }
 // is a call, spelled short so that the fallback reads as one line:
 //
 //     card->icon = MICULA_IS_WIN11 ? glyph::animated::Bars : glyph::kBug;
-#define MICULA_IS_WIN11 (::micula::HasFluentIcons())
 
 // ---------------------------------------------------------------- a font of your own
 
@@ -1174,15 +1170,25 @@ inline float Fonts::WrappedHeight(IDWriteTextFormat *fmt, const std::wstring &s,
     return m.height;
 }
 
+#else
+#include "backend/portable_fonts.inc"
+#endif
+
+#define MICULA_IS_WIN11 (::micula::HasFluentIcons())
+
 // Settings > Accessibility > Visual effects > "Always show scrollbars", which WinUI reads
 // as UISettings.AutoHideScrollBars. HKCU\Control Panel\Accessibility\DynamicScrollbars:
 // 0 is always show, 1 is hide. Absent means nobody changed it, which is hide.
 inline bool SystemAutoHidesScrollBars() {
+#ifdef _WIN32
     DWORD v = 1, size = sizeof(v);
     if (RegGetValueW(HKEY_CURRENT_USER, L"Control Panel\\Accessibility", L"DynamicScrollbars",
                      RRF_RT_REG_DWORD, nullptr, &v, &size) != ERROR_SUCCESS)
         return true;
     return v != 0;
+#else
+    return platform::SystemSettings().autoHideScrollBars;
+#endif
 }
 
 // How far one notch of the wheel moves something the user is scrolling. Windows calls the setting
@@ -1193,10 +1199,14 @@ inline bool SystemAutoHidesScrollBars() {
 // wheel report: the setting means "a page at a time", and a page is a thing the caller knows the
 // size of and this does not.
 inline float SystemWheelLines() {
+#ifdef _WIN32
     UINT lines = 3;
     if (!SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, &lines, 0)) return 3.0f;
     if (lines == WHEEL_PAGESCROLL) return 0.0f;
     return (float)lines;
+#else
+    return platform::SystemSettings().wheelLines;
+#endif
 }
 
 // The icon code points -- the ones the controls draw, and the ones a page wants -- are in

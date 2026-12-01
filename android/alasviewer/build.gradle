@@ -1,0 +1,21 @@
+plugins { id 'com.android.application'; id 'org.jetbrains.kotlin.android' }
+apply from: rootProject.file('icon-font.gradle')
+def alasRoot=file('../../../AlasViewer')
+def generatedAssets=layout.buildDirectory.dir('generated/alas-assets')
+tasks.register('copyAlasLanguage',Sync) {
+    from(new File(alasRoot,'lang'))
+    into(generatedAssets.map {it.dir('lang')})
+}
+android {
+    namespace 'dev.micula.alasviewer'
+    compileSdk 36
+    defaultConfig {
+        applicationId 'dev.micula.alasviewer';minSdk 26;targetSdk 35;versionCode 8;versionName '0.1.7'
+        testInstrumentationRunner project.findProperty('micula.testRunner') ?: 'dev.micula.alasviewer.PortInstrumentation'
+    }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17;targetCompatibility JavaVersion.VERSION_17 }
+    kotlinOptions { jvmTarget='17' }
+    sourceSets.main.assets.srcDir(generatedAssets)
+}
+tasks.named('preBuild').configure {dependsOn 'copyAlasLanguage'}
+dependencies { implementation project(':micula') }

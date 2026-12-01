@@ -1,0 +1,30 @@
+// Optional app-owned font for local debug builds. Never part of the library AAR.
+def iconFontPath = providers.gradleProperty('micula.iconFont')
+def iconAssets = layout.buildDirectory.dir('generated/private-icon-font')
+def prepareIconFont = tasks.register('prepareMiculaIconFont') {
+    inputs.property('fontPath', iconFontPath.orElse(''))
+    outputs.dir(iconAssets)
+    if (iconFontPath.isPresent()) {
+        def sourceFont = rootProject.file(iconFontPath.get())
+        if (!sourceFont.isFile()) {
+            throw new GradleException("micula.iconFont is not a file: ${sourceFont}")
+        }
+        inputs.file(sourceFont)
+    }
+    // Remove the previous optional asset when the property is no longer supplied.
+    doLast {
+        delete(iconAssets)
+        iconAssets.get().asFile.mkdirs()
+        if (iconFontPath.isPresent()) {
+            copy {
+                from(rootProject.file(iconFontPath.get()))
+                into(iconAssets.map { it.dir('fonts') })
+                rename { 'SegoeFluentIcons.ttf' }
+            }
+        }
+    }
+}
+android.sourceSets.debug.assets.srcDir(iconAssets)
+tasks.matching { it.name == 'mergeDebugAssets' }.configureEach {
+    dependsOn(prepareIconFont)
+}

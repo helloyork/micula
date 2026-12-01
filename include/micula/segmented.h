@@ -103,7 +103,7 @@ struct Segmented : Widget {
     void OnDrag(float x, float /*y*/) override { if (dragging) Select(ClampedIndexX(x)); }
     void OnRelease() override { dragging = false; }
 
-    bool OnKey(WPARAM vk) override {
+    bool OnKey(KeyCode vk) override {
         if (vk != VK_LEFT && vk != VK_RIGHT) return false;
         const int n = (int)options.size();
         if (n <= 0) return false;
@@ -129,7 +129,7 @@ struct Segmented : Widget {
         out.selected = (i == selected);
         const float x = rect.left + CellW() * (float)i;
         out.box = { x, rect.top, x + CellW(), rect.bottom };
-        const D2D1_RECT_F seen = VisibleArea();
+        const RectF seen = VisibleArea();
         out.onscreen = out.box.right > seen.left && out.box.left < seen.right;
         return true;
     }
@@ -187,9 +187,9 @@ struct Segmented : Widget {
         // the text arriving before the block does, which is what it is.
         for (size_t i = 0; i < options.size(); i++) {
             const float x = rect.left + w * i;
-            const D2D1_RECT_F cell = { x, rect.top, x + w, rect.bottom };
+            const RectF cell = { x, rect.top, x + w, rect.bottom };
             const float tw = p.MeasureWidth(options[i], p.font->body);
-            const D2D1_RECT_F text = { cell.left + (w - tw) / 2, cell.top, cell.right, cell.bottom };
+            const RectF text = { cell.left + (w - tw) / 2, cell.top, cell.right, cell.bottom };
             if (!enabled) { p.Text(options[i], text, p.font->body, c.textDisabled); continue; }
             // Where the block's edges fall inside this cell: three slices, of which the middle
             // one is empty whenever the block misses the cell entirely or covers all of it.
@@ -200,7 +200,7 @@ struct Segmented : Widget {
             Label(p, options[i], text, cutHi, cell.right, c.textPrimary);
         }
         if (ShowFocusRing()) {
-            const D2D1_RECT_F o = { rect.left - 2, rect.top - 2, rect.right + 2, rect.bottom + 2 };
+            const RectF o = { rect.left - 2, rect.top - 2, rect.right + 2, rect.bottom + 2 };
             p.StrokeRound(o, metric::kRadiusControl + 2, c.textPrimary, 2.0f);
         }
     }
@@ -208,13 +208,12 @@ struct Segmented : Widget {
     // One slice of a label: the text drawn through its own box, so that it stays where the
     // layout put it, and clipped to `[from, to)` across that box. The clip is never the text's
     // box -- narrowing that would move the glyphs instead of cutting them.
-    static void Label(const Painter &p, const std::wstring &s, const D2D1_RECT_F &text,
-                      float from, float to, const D2D1_COLOR_F &c) {
+    static void Label(const Painter &p, const std::wstring &s, const RectF &text,
+                      float from, float to, const ColorF &c) {
         if (to <= from) return;
-        p.rt->PushAxisAlignedClip({ from, text.top, to, text.bottom },
-                                  D2D1_ANTIALIAS_MODE_ALIASED);
+        p.PushClip({ from, text.top, to, text.bottom });
         p.Text(s, text, p.font->body, c);
-        p.rt->PopAxisAlignedClip();
+        p.PopClip();
     }
 };
 

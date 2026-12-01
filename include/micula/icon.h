@@ -15,9 +15,9 @@
 // nothing to slice and nothing to keep alive by hand.
 //
 //     struct Badge : IconShape {
-//         void Paint(const Painter &p, const D2D1_RECT_F &box, const D2D1_COLOR_F &colour,
-//                    IDWriteTextFormat *) const override { ... }
-//         float Width(const Fonts &, IDWriteTextFormat *) const override { return 16.0f; }
+//         void Paint(const Painter &p, const RectF &box, const ColorF &colour,
+//                    TextFormat *) const override { ... }
+//         float Width(const Fonts &, TextFormat *) const override { return 16.0f; }
 //     };
 //     card->icon = std::make_shared<Badge>();
 //
@@ -49,9 +49,9 @@ namespace micula {
 // anything that belongs to the device.
 struct IconShape {
     virtual ~IconShape() = default;
-    virtual void Paint(const Painter &p, const D2D1_RECT_F &box, const D2D1_COLOR_F &colour,
-                       IDWriteTextFormat *glyphFormat) const = 0;
-    virtual float Width(const Fonts &fonts, IDWriteTextFormat *glyphFormat) const = 0;
+    virtual void Paint(const Painter &p, const RectF &box, const ColorF &colour,
+                       TextFormat *glyphFormat) const = 0;
+    virtual float Width(const Fonts &fonts, TextFormat *glyphFormat) const = 0;
 
     // **The three a shape adds if it has more than one face.** A still icon answers 0, refuses the
     // change, and never wants a frame -- which is why the forwarding in `Icon` costs nothing for
@@ -79,11 +79,11 @@ struct IconSet : IconShape {
     int index = 0;
 
     Glyph Current() const { return set.at(index); }
-    void Paint(const Painter &p, const D2D1_RECT_F &box, const D2D1_COLOR_F &colour,
-               IDWriteTextFormat *glyphFormat) const override {
+    void Paint(const Painter &p, const RectF &box, const ColorF &colour,
+               TextFormat *glyphFormat) const override {
         p.Text(Current(), box, glyphFormat, colour);
     }
-    float Width(const Fonts &fonts, IDWriteTextFormat *glyphFormat) const override {
+    float Width(const Fonts &fonts, TextFormat *glyphFormat) const override {
         const Glyph g = Current();
         if (g.empty()) return 0.0f;
         return fonts.Measure(glyphFormat, std::wstring(g.Code()));
@@ -110,15 +110,15 @@ public:
     // slot, which is what keeps every other icon free.
     Icon(const glyph::Set &s) : shape_(std::make_shared<IconSet>(s)) {}
 
-    void Paint(const Painter &p, const D2D1_RECT_F &box, const D2D1_COLOR_F &colour,
-               IDWriteTextFormat *glyphFormat) const {
+    void Paint(const Painter &p, const RectF &box, const ColorF &colour,
+               TextFormat *glyphFormat) const {
         if (shape_) shape_->Paint(p, box, colour, glyphFormat);
         else if (!glyph_.empty()) p.Text(glyph_, box, glyphFormat, colour);
     }
 
     // How wide it wants to be: what a control asks before it knows where the words beside it go.
     // A glyph answers with its measured advance, which is the pair already kept in `Fonts`.
-    float Width(const Fonts &fonts, IDWriteTextFormat *glyphFormat) const {
+    float Width(const Fonts &fonts, TextFormat *glyphFormat) const {
         if (shape_) return shape_->Width(fonts, glyphFormat);
         if (glyph_.empty()) return 0.0f;
         return fonts.Measure(glyphFormat, std::wstring(glyph_.Code()));

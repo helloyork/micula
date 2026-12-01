@@ -5,3 +5,5 @@
 
 *.png binary
 *.ico binary
+
+/android/gradlew text eol=lf

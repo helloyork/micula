@@ -3,6 +3,11 @@
 Fluent-style controls for Win32 programs. Header-only C++17, with no dependencies
 outside the Windows SDK.
 
+An experimental [Android AAR and Kotlin tablet demo](android/README.md) now reuse the
+C++ controls with Android system Canvas and text APIs, without Qt. Windows keeps its
+existing backend. See [portability and current limitations](docs/portability.md);
+Linux currently supports the portable core, not a GUI window.
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshot-dark.png">
   <img src="docs/screenshot-light.png" width="862" alt="A settings window built with Micula, with Mica behind it">

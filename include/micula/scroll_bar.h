@@ -46,7 +46,7 @@ struct ScrollBar : Widget {
     static constexpr float kSize     = 12.0f;   // ScrollBarSize
     static constexpr float kThumbMin = 30.0f;   // ScrollBarVerticalThumbMinHeight
     static constexpr float kLine     = 16.0f;   // ScrollViewerLineDelta
-    static constexpr ULONGLONG kExpandDelay = 400, kContractDelay = 500, kHideDelay = 2000;
+    static constexpr std::uint64_t kExpandDelay = 400, kContractDelay = 500, kHideDelay = 2000;
 
     enum class Part { None, Up, Down, PageUp, PageDown, Thumb };
 
@@ -59,7 +59,7 @@ struct ScrollBar : Widget {
     // Handed to the window as this control's ExternalRegion, which is where a move over
     // the page is delivered from: not a hit-test area, so a click here is a click on the
     // page.
-    D2D1_RECT_F area = {};
+    RectF area = {};
     // Asked to scroll the page to `to`. `glide` is false for the thumb only: a dragged
     // thumb has to stay under the pointer, not catch up with it.
     std::function<void(float to, bool glide)> onScroll;
@@ -80,7 +80,7 @@ struct ScrollBar : Widget {
     float grabY = 0.0f, grabValue = 0.0f;
     bool  repeating = false;             // past RepeatButton's Delay, on to its Interval
     bool  shown = false, expanded = false, held = false;
-    ULONGLONG activeAt = 0, heldAt = 0, armedFor = 0;
+    std::uint64_t activeAt = 0, heldAt = 0, armedFor = 0;
     float showT = 0.0f;                  // the thumb's opacity
     float fadeT = 0.0f;                  // the track's and the arrows' opacity
     motion::Track sizeT;                 // 0 the line, 1 the expanded thumb
@@ -89,7 +89,7 @@ struct ScrollBar : Widget {
 
     // The page scrolled, or the pointer moved over it: show the line, and start its 2 s
     // again.
-    void Wake() { activeAt = GetTickCount64(); shown = true; }
+    void Wake() { activeAt = TickMilliseconds(); shown = true; }
 
     // --- geometry, in window DIPs ------------------------------------------------
     float MaxValue() const { return (std::max)(0.0f, extent - viewport); }
@@ -120,7 +120,7 @@ struct ScrollBar : Widget {
     // --- input --------------------------------------------------------------------
     bool TracksPointer() const override { return hover; }   // the arrow under it lights
     bool Dragging() const override { return grab != Part::None; }
-    D2D1_RECT_F ExternalRegion() const override { return area; }
+    RectF ExternalRegion() const override { return area; }
 
     void OnPointerMove(float x, float y) override {
         // Both places a move can arrive from -- over the bar itself and over the page it
@@ -214,14 +214,14 @@ struct ScrollBar : Widget {
     // change -- so a bar waiting out its 2 s costs one timer rather than two seconds of
     // frames.
     void Poll() {
-        const ULONGLONG now = GetTickCount64();
+        const std::uint64_t now = TickMilliseconds();
         const bool h = Held();
         if (h != held) {
             held = h;
             heldAt = now;
             if (!h) activeAt = now;   // leaving the bar is the pointer moving over the page
         }
-        ULONGLONG next = 0;
+        std::uint64_t next = 0;
         if (!visible) {
             // Nothing to scroll. Put away at once, so that a page which does need the bar
             // does not arrive with this one's fading out on it.
@@ -232,7 +232,7 @@ struct ScrollBar : Widget {
             if (!expanded) { showT = fadeT = 1.0f; sizeT.Set(1.0f); }
             shown = expanded = true;
         } else {
-            auto due = [&](ULONGLONG at) {
+            auto due = [&](std::uint64_t at) {
                 if (at <= now) return true;
                 if (next == 0 || at < next) next = at;
                 return false;
@@ -247,10 +247,10 @@ struct ScrollBar : Widget {
         }
         if (next != armedFor) {
             Surface *w = surface();
-            if (w && w->hwnd) {
+            if (w && w->Ready()) {
                 armedFor = next;
                 if (next == 0) stateTimer.Stop();
-                else stateTimer.Start(w, (UINT)(next - now), [this] { StateTick(); });
+                else stateTimer.Start(w, (unsigned)(next - now), [this] { StateTick(); });
             }
         }
     }
@@ -288,7 +288,7 @@ struct ScrollBar : Widget {
         const float left = rect.left + (kSize - w) / 2 + 2.0f * (1.0f - s);   // X 2 -> 0
         const float top = ThumbTop(drawn);
         // Inside the transparent stroke.
-        const D2D1_RECT_F fill = { left + 3, top + 3, left + w - 3, top + ThumbLength() - 3 };
+        const RectF fill = { left + 3, top + 3, left + w - 3, top + ThumbLength() - 3 };
         p.FillRound(fill, (std::min)(3.0f, Width(fill) / 2), Fade(c.controlStrong, showT * alpha));
     }
 
@@ -297,8 +297,8 @@ struct ScrollBar : Widget {
         const bool up = part == Part::Up;
         // The button is the whole 12x12 end of the bar; the glyph sits in it with the
         // template's 4-DIP padding on the outer side.
-        const D2D1_RECT_F box = up ? D2D1_RECT_F{ rect.left, rect.top + 4, rect.right, rect.top + kSize }
-                                   : D2D1_RECT_F{ rect.left, rect.bottom - kSize, rect.right, rect.bottom - 4 };
+        const RectF box = up ? RectF{ rect.left, rect.top + 4, rect.right, rect.top + kSize }
+                                   : RectF{ rect.left, rect.bottom - kSize, rect.right, rect.bottom - 4 };
         const bool over = hover && Inside(rect, px, py) &&
                           (up ? py < TrackTop() : py >= rect.bottom - kSize);
         const bool down = over && grab == part;
@@ -306,14 +306,11 @@ struct ScrollBar : Widget {
         const float gw = p.MeasureWidth(g, p.font->iconTiny);
         const float cx = (box.left + box.right) / 2, cy = (box.top + box.bottom) / 2;
         // ScrollBarButtonArrowScalePressed, about the glyph's centre.
-        D2D1_MATRIX_3X2_F was;
-        if (down) {
-            p.rt->GetTransform(&was);
-            p.rt->SetTransform(D2D1::Matrix3x2F::Scale(0.875f, 0.875f, D2D1::Point2F(cx, cy)) * was);
-        }
+        const auto was = p.Save();
+        if (down) p.Scale(0.875f, 0.875f, cx, cy);
         p.Text(g, { cx - gw / 2, box.top, cx + gw / 2 + 1, box.bottom }, p.font->iconTiny,
                Fade(over ? c.textSecondary : c.controlStrong, fadeT * alpha));
-        if (down) p.rt->SetTransform(was);
+        p.Restore(was);
     }
 };
 

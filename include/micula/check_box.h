@@ -78,7 +78,7 @@ struct CheckBox : Widget {
         const Palette &c = *p.pal;
         const float side = 20.0f;
         const float y = rect.top + (Height(rect) - side) / 2;
-        const D2D1_RECT_F box = { rect.left, y, rect.left + side, y + side };
+        const RectF box = { rect.left, y, rect.left + side, y + side };
 
         // **A read-only box answers nobody**, so the hover and press washes are mixed in for a box
         // that takes a press and for nothing else: what a read-only one draws is the state, and
@@ -86,10 +86,10 @@ struct CheckBox : Widget {
         // accent -- the fill a disabled accent button has, and the text that reads on it -- which
         // is a box showing a decision without offering to take one.
         const bool live = enabled && !readOnly;
-        const D2D1_COLOR_F off  = live ? Mix(c.controlBg, c.controlBgHover, hoverT) : c.controlBg;
-        const D2D1_COLOR_F on   = live
+        const ColorF off  = live ? Mix(c.controlBg, c.controlBgHover, hoverT) : c.controlBg;
+        const ColorF on   = live
             ? Mix(Mix(c.accent, c.accentHover, hoverT), c.accentPressed, pressT) : c.accentDisabled;
-        const D2D1_COLOR_F tick = !enabled ? c.textDisabled
+        const ColorF tick = !enabled ? c.textDisabled
                                            : (readOnly ? c.accentTextDisabled : c.accentText);
         const float k = checkT.value;
         p.FillRound(box, 3.0f, !enabled ? c.controlBg : Mix(off, on, k));
@@ -101,11 +101,11 @@ struct CheckBox : Widget {
             p.Text(glyph::kCheck, { box.left + 2, box.top, box.right, box.bottom },
                    p.font->icon, Fade(tick, k));
         if (ShowFocusRing()) {
-            const D2D1_RECT_F o = { rect.left - 2, rect.top - 1, rect.right + 2, rect.bottom + 1 };
+            const RectF o = { rect.left - 2, rect.top - 1, rect.right + 2, rect.bottom + 1 };
             p.StrokeRound(o, 5.0f, c.textPrimary, 2.0f);
         }
 
-        const D2D1_COLOR_F fg = enabled ? c.textPrimary : c.textDisabled;
+        const ColorF fg = enabled ? c.textPrimary : c.textDisabled;
         const float tx = rect.left + side + 12;
         if (detail.empty()) {
             p.Text(label, { tx, rect.top, rect.right, rect.bottom }, p.font->body, fg);

@@ -76,7 +76,7 @@ constexpr float kPageRise = 24.0f;
 // once the pane has moved. See `Place`.
 struct NavigationLayout : Layout {
     Want Measure(const Room &room) const override;
-    void Arrange(const Room &room, const D2D1_RECT_F &box) override;
+    void Arrange(const Room &room, const RectF &box) override;
 };
 
 struct NavigationView : View {
@@ -136,7 +136,7 @@ struct NavigationView : View {
 
     // The pane's rectangle and the page's, from the box the shell was arranged into. Called by the
     // arrangement, and again by `Tick` -- see there for why the second one is needed.
-    void Place(const D2D1_RECT_F &box);
+    void Place(const RectF &box);
     void Tick(float dt) override;
     // The page arriving is an animation the shell keeps for itself, which the tree's own walk knows
     // nothing about: without this the frame loop stops on the frame the page was chosen on, and what is
@@ -270,7 +270,7 @@ inline void NavigationView::SyncRows() {
     for (const Row &r : rows) (r.footer ? pane->footer : pane->items).push_back(r.item);
 }
 
-inline void NavigationView::Place(const D2D1_RECT_F &box) {
+inline void NavigationView::Place(const RectF &box) {
     // What the pane takes is the pane's own answer -- `Reserved`, which is also what its layout answers
     // `Measure` with -- so the room is not consulted, and a shell in the middle of a frame can ask it
     // without having one.
@@ -320,7 +320,7 @@ inline void NavigationView::Tick(float dt) {
     // content follows another widget's animation. The pane goes on being a control that animates
     // itself, so a page that arranges one by hand gets a pane that works without knowing any of this.
     Widget::Tick(dt);
-    const D2D1_RECT_F was = content->rect;
+    const RectF was = content->rect;
     Place({ 0.0f, 0.0f, micula::Width(rect), Height(rect) });
     // Only where the box moved: this runs every frame the shell ticks, which is every frame of any
     // animation anywhere in the window, and a page standing still is arranged once.
@@ -363,7 +363,7 @@ inline Want NavigationLayout::Measure(const Room &room) const {
     return Want(Axis::Fill(), Axis::Fill());
 }
 
-inline void NavigationLayout::Arrange(const Room &room, const D2D1_RECT_F &box) {
+inline void NavigationLayout::Arrange(const Room &room, const RectF &box) {
     (void)room;
     static_cast<NavigationView *>(host_)->Place(box);
 }

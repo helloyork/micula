@@ -24,16 +24,19 @@ list(JOIN _micula_version_parts "." _micula_version)
 unset(_match)
 unset(_part)
 
-project(micula VERSION ${_micula_version} DESCRIPTION "A small Fluent control set for plain Win32" LANGUAGES CXX)
-
-if(NOT WIN32)
-    message(FATAL_ERROR "Micula is a Windows library: it draws with Direct2D over DirectComposition.")
-endif()
+project(micula VERSION ${_micula_version} DESCRIPTION "A small Fluent control set" LANGUAGES CXX)
 
 # Header-only. The target carries the include path, the language level and the system
 # libraries; there is nothing to compile until a program includes it.
 add_library(micula INTERFACE)
 add_library(micula::micula ALIAS micula)
+add_library(micula-core INTERFACE)
+set_target_properties(micula-core PROPERTIES EXPORT_NAME core)
+add_library(micula::core ALIAS micula-core)
+target_include_directories(micula-core INTERFACE
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:include>)
+target_compile_features(micula-core INTERFACE cxx_std_17)
 
 target_include_directories(micula INTERFACE
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -44,6 +47,9 @@ target_compile_features(micula INTERFACE cxx_std_17)
 # it hands in -- a class name, a font name -- is a byte string these wide calls read as
 # UTF-16. On the library rather than on the examples, because the header *is* the
 # interface.
+if(WIN32)
+target_compile_definitions(micula-core INTERFACE UNICODE _UNICODE)
+target_link_libraries(micula-core INTERFACE dwrite user32 advapi32)
 target_compile_definitions(micula INTERFACE UNICODE _UNICODE)
 # `WS_EX_NOREDIRECTIONBITMAP` sits behind `WINVER >= 0x0602` in some SDKs -- MinGW-w64's,
 # whose default is lower, is one -- and this window is Windows 10+ by construction. Said
@@ -56,8 +62,15 @@ target_compile_definitions(micula INTERFACE WINVER=0x0A00 _WIN32_WINNT=0x0A00)
 # avoid in the first place.
 target_link_libraries(micula INTERFACE
     d2d1 d3d11 dxgi dcomp dwrite dwmapi imm32 windowscodecs user32 gdi32 ole32 oleaut32 advapi32)
+elseif(NOT ANDROID)
+    message(STATUS "Only micula::core is available here; the Linux GUI backend is not implemented")
+endif()
 
-option(MICULA_BUILD_EXAMPLES "Build the examples" ${PROJECT_IS_TOP_LEVEL})
+set(_micula_examples_default OFF)
+if(WIN32 AND PROJECT_IS_TOP_LEVEL)
+    set(_micula_examples_default ON)
+endif()
+option(MICULA_BUILD_EXAMPLES "Build the Windows examples" ${_micula_examples_default})
 # Draw what the layouts worked out, over the pages in the examples: the rectangle each widget was
 # arranged into, the rectangle a widget is gliding toward while it is not there yet, the box its own
 # layout places children in, and the page's clip. Off by default -- it is a thing to look at while a
@@ -65,6 +78,9 @@ option(MICULA_BUILD_EXAMPLES "Build the examples" ${PROJECT_IS_TOP_LEVEL})
 # off at run time with `micula::debug::layout = false`, without a rebuild.
 option(MICULA_DEBUG_LAYOUT "Build the examples with the layout debug overlay" OFF)
 if(MICULA_BUILD_EXAMPLES)
+    if(NOT WIN32)
+        message(FATAL_ERROR "The existing desktop examples require Windows. Android examples are in android/demo.")
+    endif()
     # The examples are written against the tree. Each is a *console* program rather than a WIN32
     # one because of its `--dump`: the rectangles a layout came out as are printed instead of drawn,
     # and that needs somewhere to print. Each drops the console it was given when it was launched from
@@ -113,10 +129,41 @@ if(MICULA_BUILD_EXAMPLES)
     endif()
 endif()
 
+option(MICULA_BUILD_TESTS "Build portability checks" OFF)
+if(MICULA_BUILD_TESTS)
+    enable_testing()
+    add_executable(micula-core-test tests/core.cpp)
+    target_link_libraries(micula-core-test PRIVATE micula::core)
+    add_test(NAME micula-core COMMAND micula-core-test)
+    add_executable(micula-dispatch-test tests/dispatch.cpp)
+    target_link_libraries(micula-dispatch-test PRIVATE micula::core)
+    add_test(NAME micula-dispatch COMMAND micula-dispatch-test)
+    add_executable(micula-text-indices-test tests/text_indices.cpp)
+    target_link_libraries(micula-text-indices-test PRIVATE micula::core)
+    add_test(NAME micula-text-indices COMMAND micula-text-indices-test)
+    if(WIN32)
+        add_executable(micula-toggle-test tests/toggle_switch.cpp)
+        target_link_libraries(micula-toggle-test PRIVATE micula::micula)
+        add_test(NAME micula-toggle COMMAND micula-toggle-test)
+        add_executable(micula-pointer-test tests/pointer.cpp)
+        target_link_libraries(micula-pointer-test PRIVATE micula::micula)
+        add_test(NAME micula-pointer COMMAND micula-pointer-test)
+        add_executable(micula-dropdown-test tests/drop_down.cpp)
+        target_link_libraries(micula-dropdown-test PRIVATE micula::micula)
+        add_test(NAME micula-dropdown COMMAND micula-dropdown-test)
+        add_executable(micula-image-view-test tests/image_view.cpp)
+        target_link_libraries(micula-image-view-test PRIVATE micula::micula)
+        add_test(NAME micula-image-view COMMAND micula-image-view-test)
+        add_executable(micula-app-loop-test tests/app_loop.cpp)
+        target_link_libraries(micula-app-loop-test PRIVATE micula::micula)
+        add_test(NAME micula-app-loop COMMAND micula-app-loop-test)
+    endif()
+endif()
+
 include(CMakePackageConfigHelpers)
 include(GNUInstallDirs)
 install(DIRECTORY include/micula DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
-install(TARGETS micula EXPORT micula-targets)
+install(TARGETS micula micula-core EXPORT micula-targets)
 install(EXPORT micula-targets FILE micula-config.cmake NAMESPACE micula::
         DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/micula)
 # Without this file `find_package(micula 0.2)` is a request nothing can answer: it is what turns
@@ -128,23 +175,3 @@ write_basic_package_version_file(
     COMPATIBILITY SameMinorVersion)
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/micula-config-version.cmake"
         DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/micula)
-
-option(MICULA_BUILD_TESTS "Build control regression checks" OFF)
-if(MICULA_BUILD_TESTS)
-    enable_testing()
-    add_executable(micula-toggle-switch-test tests/toggle_switch.cpp)
-    target_link_libraries(micula-toggle-switch-test PRIVATE micula::micula)
-    add_test(NAME micula-toggle-switch COMMAND micula-toggle-switch-test)
-    add_executable(micula-pointer-test tests/pointer.cpp)
-    target_link_libraries(micula-pointer-test PRIVATE micula::micula)
-    add_test(NAME micula-pointer COMMAND micula-pointer-test)
-    add_executable(micula-drop-down-test tests/drop_down.cpp)
-    target_link_libraries(micula-drop-down-test PRIVATE micula::micula)
-    add_test(NAME micula-drop-down COMMAND micula-drop-down-test)
-    add_executable(micula-image-view-test tests/image_view.cpp)
-    target_link_libraries(micula-image-view-test PRIVATE micula::micula)
-    add_test(NAME micula-image-view COMMAND micula-image-view-test)
-    add_executable(micula-app-loop-test tests/app_loop.cpp)
-    target_link_libraries(micula-app-loop-test PRIVATE micula::micula)
-    add_test(NAME micula-app-loop COMMAND micula-app-loop-test)
-endif()

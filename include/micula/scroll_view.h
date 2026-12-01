@@ -46,8 +46,8 @@ constexpr float kPanSpring   = 0.01f;
 // page's margin ends up applied twice.
 struct ScrollLayout : Layout {
     Want Measure(const Room &room) const override;
-    void Arrange(const Room &room, const D2D1_RECT_F &box) override;
-    D2D1_RECT_F ContentBox(const D2D1_RECT_F &box) const override { return box; }
+    void Arrange(const Room &room, const RectF &box) override;
+    RectF ContentBox(const RectF &box) const override { return box; }
 };
 
 struct ScrollView : View {
@@ -269,7 +269,7 @@ inline Want ScrollLayout::Measure(const Room &room) const {
     return Want(Axis::Fill(), Axis::Fill());
 }
 
-inline void ScrollLayout::Arrange(const Room &room, const D2D1_RECT_F &box) {
+inline void ScrollLayout::Arrange(const Room &room, const RectF &box) {
     ScrollView *view = static_cast<ScrollView *>(host_);
     Room inner = room;
     inner.width = (std::max)(0.0f, box.right - box.left);

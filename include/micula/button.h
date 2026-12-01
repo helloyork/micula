@@ -62,7 +62,7 @@ struct Button : Widget {
 
     void Paint(const Painter &p) override {
         const Palette &c = *p.pal;
-        D2D1_COLOR_F fg = enabled ? c.textPrimary : c.textDisabled;
+        ColorF fg = enabled ? c.textPrimary : c.textDisabled;
 
         // **A button does not move.** The first version of this shrank it by 2% on press,
         // on the strength of PointerDownThemeAnimation -- which is real, and belongs to
@@ -70,19 +70,19 @@ struct Button : Widget {
         // exactly one thing over time, its background, and changes it with a
         // BrushTransition; the border and the label are setters. A button that shrinks
         // under the pointer is a button from another platform.
-        const D2D1_RECT_F box = rect;
+        const RectF box = rect;
 
         if (style == ButtonStyle::Accent) {
             // Off, this is not the standard button's grey: the accent keeps a disabled pair of
             // its own, and using the plain control's colours is what made a page's one primary
             // action read as "not the accent button" rather than as "this accent button is off".
-            const D2D1_COLOR_F bg =
+            const ColorF bg =
                 !enabled ? c.accentDisabled
                          : Mix(Mix(c.accent, c.accentHover, hoverT), c.accentPressed, pressT);
             p.FillRound(box, metric::kRadiusControl, bg);
             fg = enabled ? c.accentText : c.accentTextDisabled;
         } else if (style == ButtonStyle::Standard) {
-            const D2D1_COLOR_F bg =
+            const ColorF bg =
                 !enabled ? c.controlBg
                          : Mix(Mix(c.controlBg, c.controlBgHover, hoverT),
                                c.controlBgPressed, pressT);
@@ -115,12 +115,12 @@ struct Button : Widget {
             // whatever the button is filled with. One stroke in a single colour
             // disappears against the accent button, which is the button people tab
             // to first.
-            const D2D1_RECT_F o = { rect.left - 2, rect.top - 2, rect.right + 2, rect.bottom + 2 };
+            const RectF o = { rect.left - 2, rect.top - 2, rect.right + 2, rect.bottom + 2 };
             p.StrokeRound(o, metric::kRadiusControl + 2, c.textPrimary, 2.0f);
             p.StrokeRound(rect, metric::kRadiusControl, c.windowBg, 1.0f);
         }
 
-        D2D1_RECT_F text = box;
+        RectF text = box;
         if (!glyph.empty()) {
             if (label.empty()) {
                 // An icon with nothing beside it is centred, the way a label with no icon is and
@@ -131,7 +131,7 @@ struct Button : Widget {
                 const float gl = box.left + (Width(box) - gw) * 0.5f;
                 glyph.Paint(p, { gl, box.top, gl + gw, box.bottom }, fg, p.font->icon);
             } else {
-                const D2D1_RECT_F g = { box.left + 12, box.top, box.left + 32, box.bottom };
+                const RectF g = { box.left + 12, box.top, box.left + 32, box.bottom };
                 glyph.Paint(p, g, fg, p.font->icon);
                 text.left += 32;
             }

@@ -40,9 +40,11 @@
 #pragma once
 
 #include "window.h"
+#ifndef __ANDROID__
 #include "popup.h"
 #include "menu.h"
 #include "tip.h"
+#endif
 
 #include "button.h"
 #include "card.h"
@@ -50,7 +52,9 @@
 #include "check_box.h"
 #include "dialog.h"
 #include "drop_down.h"
+#ifdef _WIN32
 #include "image_view.h"
+#endif
 #include "navigation_view.h"
 #include "progress_bar.h"
 #include "progress_ring.h"

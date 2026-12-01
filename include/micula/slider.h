@@ -145,7 +145,7 @@ struct Slider : Widget {
         // otherwise write the file for the act of touching the control.
         if (moved && onCommit) onCommit(value);
     }
-    bool OnKey(WPARAM vk) override {
+    bool OnKey(KeyCode vk) override {
         const float was = value;
         if (vk == VK_LEFT || vk == VK_DOWN)  { value = (std::max)(lo, value - step); }
         else if (vk == VK_RIGHT || vk == VK_UP) { value = (std::min)(hi, value + step); }
@@ -175,23 +175,18 @@ struct Slider : Widget {
         const float cy = rect.top + Height(rect) / 2;
         const float x0 = rect.left + 8, x1 = rect.right - 8;
         const float at = x0 + std::clamp(drawn.value, 0.0f, 1.0f) * (x1 - x0);
-        p.rt->FillRoundedRectangle(D2D1::RoundedRect({ x0, cy - 2, x1, cy + 2 }, 2, 2),
-                                   p.Brush(c.controlStroke));
-        p.rt->FillRoundedRectangle(D2D1::RoundedRect({ x0, cy - 2, at, cy + 2 }, 2, 2),
-                                   p.Brush(enabled ? c.accent : c.textDisabled));
+        p.FillRound({ x0, cy - 2, x1, cy + 2 }, 2, c.controlStroke);
+        p.FillRound({ x0, cy - 2, at, cy + 2 }, 2, enabled ? c.accent : c.textDisabled);
         // Fluent's thumb is an accent ring with a filled centre that shrinks when
         // grabbed. Drawn as three circles because that is exactly what it is.
-        p.rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(at, cy), 10, 10), p.Brush(c.controlBg));
-        p.rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(at, cy), 9.5f, 9.5f),
-                          p.Brush(c.controlStroke), 1.0f);
+        p.FillEllipse(at, cy, 10, 10, c.controlBg);
+        p.StrokeEllipse(at, cy, 9.5f, 9.5f, c.controlStroke, 1.0f);
         // 6 at rest, 7 under the pointer, 4 while it is being dragged -- Fluent's own
         // three sizes, now passed through rather than jumped between.
         const float r = 6.0f + hoverT - 3.0f * pressT;
-        p.rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(at, cy), r, r),
-                          p.Brush(enabled ? c.accent : c.textDisabled));
+        p.FillEllipse(at, cy, r, r, enabled ? c.accent : c.textDisabled);
         if (ShowFocusRing())
-            p.rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(at, cy), 12, 12),
-                              p.Brush(c.textPrimary), 2.0f);
+            p.StrokeEllipse(at, cy, 12, 12, c.textPrimary, 2.0f);
     }
 };
 

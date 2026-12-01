@@ -101,8 +101,8 @@ struct ProgressBar : Widget {
     void Paint(const Painter &p) override {
         const Palette &c = *p.pal;
         const float cy = rect.top + Height(rect) / 2;
-        const D2D1_RECT_F track = { rect.left, cy - 1.5f, rect.right, cy + 1.5f };
-        p.rt->FillRoundedRectangle(D2D1::RoundedRect(track, 1.5f, 1.5f), p.Brush(c.controlStroke));
+        const RectF track = { rect.left, cy - 1.5f, rect.right, cy + 1.5f };
+        p.FillRound(track, 1.5f, c.controlStroke);
         if (indeterminate) {
             const float w = Width(rect);
             const float t = Cycle();
@@ -110,17 +110,17 @@ struct ProgressBar : Widget {
                 const float left = rect.left + SweepLeft(s, t) * w;
                 // Cut at the ends of the track: most of each bar's travel is off it, and a
                 // bar that is off the end must not be drawn past the corner.
-                const D2D1_RECT_F seg = { (std::max)(rect.left, left), track.top,
+                const RectF seg = { (std::max)(rect.left, left), track.top,
                                           (std::min)(rect.right, left + s.wide * w), track.bottom };
                 if (seg.right > seg.left)
-                    p.rt->FillRoundedRectangle(D2D1::RoundedRect(seg, 1.5f, 1.5f), p.Brush(c.accent));
+                    p.FillRound(seg, 1.5f, c.accent);
             }
         } else {
-            const D2D1_RECT_F fill = { rect.left, track.top,
+            const RectF fill = { rect.left, track.top,
                                        rect.left + Width(rect) * std::clamp(value, 0.0f, 1.0f),
                                        track.bottom };
             if (fill.right > fill.left)
-                p.rt->FillRoundedRectangle(D2D1::RoundedRect(fill, 1.5f, 1.5f), p.Brush(c.accent));
+                p.FillRound(fill, 1.5f, c.accent);
         }
     }
 };

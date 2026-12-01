@@ -42,8 +42,8 @@ struct StackLayout : Layout {
     float PadX() const { return padX >= 0.0f ? padX : spec.pagePad; }
 
     Want Measure(const Room &room) const override;
-    void Arrange(const Room &room, const D2D1_RECT_F &box) override;
-    D2D1_RECT_F ContentBox(const D2D1_RECT_F &box) const override {
+    void Arrange(const Room &room, const RectF &box) override;
+    RectF ContentBox(const RectF &box) const override {
         const float px = PadX();
         const float available = (std::max)(0.0f, box.right - box.left - 2 * px);
         const float width = ColumnWidth(available);
@@ -79,7 +79,7 @@ inline Want StackLayout::Measure(const Room &room) const {
     return out;
 }
 
-inline void StackLayout::Arrange(const Room &room, const D2D1_RECT_F &box) {
+inline void StackLayout::Arrange(const Room &room, const RectF &box) {
     const float pad = PadX();
     Room inner = room;
     inner.width = ColumnWidth(box.right - box.left - 2 * pad);

@@ -170,8 +170,8 @@ struct DropDown : Widget {
     // and the prefix is forgotten after a second of quiet and whenever the list opens or closes: it is
     // a way of pointing at one option, not a query that stays.
     std::wstring typed;
-    ULONGLONG typedAt = 0;
-    static constexpr ULONGLONG kTypeWindow = 1000;
+    std::uint64_t typedAt = 0;
+    static constexpr std::uint64_t kTypeWindow = 1000;
 
     // The panel's margin, which the list draws and this measures against.
     static constexpr float kPad = 4.0f;
@@ -248,7 +248,7 @@ struct DropDown : Widget {
         p.Text(glyph::kChevronDown, { rect.right - 28, rect.top, rect.right, rect.bottom },
                p.font->icon, c.textSecondary);
         if (ShowFocusRing()) {
-            const D2D1_RECT_F o = { rect.left - 2, rect.top - 2, rect.right + 2, rect.bottom + 2 };
+            const RectF o = { rect.left - 2, rect.top - 2, rect.right + 2, rect.bottom + 2 };
             p.StrokeRound(o, metric::kRadiusControl + 2, c.textPrimary, 2.0f);
         }
     }
@@ -306,7 +306,7 @@ struct DropDown : Widget {
     // scroll the page out from under the open list.
     bool Wheel(float notches) {
         if (options.empty()) return true;
-        if ((GetKeyState(VK_SHIFT) & 0x8000) != 0) {
+        if (KeyDown(VK_SHIFT)) {
             ScrollBy(notches);
             return true;
         }
@@ -368,7 +368,7 @@ struct DropDown : Widget {
         // there while the rows slide up to it, which reads as the indicator having gone on ahead. The
         // column's own drawn rectangle is the same number once it has arrived, and the one the rows are
         // painted at while it has not.
-        const D2D1_RECT_F &column =
+        const RectF &column =
             scroll->content->placed ? scroll->content->drawn : scroll->content->rect;
         // Less the panel's own lag, for the same reason from the other end: the rows are painted from
         // where the panel is *drawn*, and `PlaceMarker` writes the mark from where it was arranged.
@@ -402,7 +402,7 @@ struct DropDown : Widget {
     void Dismiss() override { SetOpen(false); }
     void OnBlur() override { if (open) SetOpen(false); }
 
-    bool OnKey(WPARAM vk) override {
+    bool OnKey(KeyCode vk) override {
         if (vk == VK_ESCAPE && open) { SetOpen(false); return true; }
         // **A control that is off answers no key but Escape.** The arrows reach the same steps the wheel
         // does, and the wheel is the one place this was already right: a page turns the picker off while
@@ -441,7 +441,7 @@ struct DropDown : Widget {
         // Only while the list is open: a closed drop-down is a button with a label on it, and it has
         // nothing to search in.
         if (!open) return true;
-        const ULONGLONG now = GetTickCount64();
+        const std::uint64_t now = TickMilliseconds();
         const wchar_t lower = (wchar_t)std::towlower(ch);
         const bool again = typed.size() == 1 && typed[0] == lower;
         if (again || now - typedAt > kTypeWindow) typed.clear();
@@ -487,8 +487,8 @@ struct DropDown : Widget {
     // chain of parents is the difference, and the page is where a flyout's anchor has to be. The page's
     // own rectangle is left out -- it is the box the page's children are placed in, which is the space
     // the flyout is placed in too.
-    D2D1_RECT_F InPage() const {
-        D2D1_RECT_F r = rect;
+    RectF InPage() const {
+        RectF r = rect;
         for (const Widget *p = parent; p && p->parent; p = p->parent) {
             r.left += p->rect.left;
             r.top += p->rect.top;
@@ -527,10 +527,18 @@ struct DropDownList : Widget {
     // **What the hand is over, whether or not there is a pointer over it.** `hover` is the mouse's, and
     // a finger does not hover -- so a list that asked it would find nothing under the finger at all, and
     // a tap would choose nothing. What a click asks is this; what lights up asks `Hot`, and nothing
-    // lights up under a finger.
-    int Hot() const { return hover ? UnderHand() : -1; }
+    // lights up under a finger on Windows. Android also lights the held row below.
+    int Hot() const {
+#ifdef __ANDROID__
+        // Android clears hover on contact; the held row still needs press feedback.
+        // Capture cancellation by the scroll host clears pressed again.
+        return (hover || pressed) ? UnderHand() : -1;
+#else
+        return hover ? UnderHand() : -1;
+#endif
+    }
     int UnderHand() const {
-        const D2D1_POINT_2F at = Cursor();
+        const PointF at = Cursor();
         if (!Inside(rect, at.x, at.y)) return -1;
         return RowAt(at.y);
     }
@@ -593,7 +601,7 @@ struct DropDownList : Widget {
         const int lit = Hot();
         for (int i = 0; i < Count(); i++) {
             const float top = RowTop(i);
-            const D2D1_RECT_F row = { rect.left + DropDown::kPad, top,
+            const RectF row = { rect.left + DropDown::kPad, top,
                                       rect.right - DropDown::kPad, top + RowH() };
             // A row of a list is filled the way WinUI's combo box item is -- `SubtleFillColorSecondary`
             // under the pointer, `SubtleFillColorTertiary` while it is pressed. See `Palette::subtlePressed`.
@@ -621,7 +629,7 @@ struct DropDownList : Widget {
         const float top = RowTop(i);
         out.box = { rect.left + DropDown::kPad, top, rect.right - DropDown::kPad, top + RowH() };
         // A row the panel has scrolled past is one a client is told about and cannot reach.
-        const D2D1_RECT_F seen = VisibleArea();
+        const RectF seen = VisibleArea();
         out.onscreen = out.box.bottom > seen.top && out.box.top < seen.bottom;
         return true;
     }
@@ -683,7 +691,7 @@ inline void DropDown::Press(bool glide) {
     if (!scroll || !flyout) return;
     const float rowH = RowH();
     const int n = (int)options.size();
-    const D2D1_RECT_F here = InPage();
+    const RectF here = InPage();
     const float anchor = (here.top + here.bottom) / 2.0f;
     // **The room, worked out the way the flyout will get it**: the page's own box, in the page's own
     // space, which is the box a layer is covered with -- the same rectangle `FlyoutLayout::Arrange` is

@@ -33,8 +33,8 @@ struct RowLayout : Layout {
     float width = 0.0f;
 
     Want Measure(const Room &room) const override;
-    void Arrange(const Room &room, const D2D1_RECT_F &box) override;
-    D2D1_RECT_F ContentBox(const D2D1_RECT_F &box) const override {
+    void Arrange(const Room &room, const RectF &box) override;
+    RectF ContentBox(const RectF &box) const override {
         return { box.left + pad, box.top + pad, box.right - pad, box.bottom - pad };
     }
 };
@@ -68,7 +68,7 @@ inline Want RowLayout::Measure(const Room &room) const {
     return out;
 }
 
-inline void RowLayout::Arrange(const Room &room, const D2D1_RECT_F &box) {
+inline void RowLayout::Arrange(const Room &room, const RectF &box) {
     Room inner = room;
     inner.width = (std::max)(0.0f, box.right - box.left - 2 * pad);
     inner.height = (std::max)(0.0f, box.bottom - box.top - 2 * pad);

@@ -1,0 +1,8 @@
+pluginManagement {
+    repositories { mavenCentral(); google(); gradlePluginPortal() }
+    resolutionStrategy { eachPlugin { if (requested.id.id == 'org.jetbrains.kotlin.android') useModule("org.jetbrains.kotlin:kotlin-gradle-plugin:${requested.version}") } }
+}
+dependencyResolutionManagement { repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS); repositories { mavenCentral(); google() } }
+rootProject.name = 'MiculaAndroid'
+include ':micula', ':demo'
+include ':alasviewer'

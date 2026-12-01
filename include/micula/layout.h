@@ -10,7 +10,7 @@
 // -- and it is also why a callback may add, remove, hide or restyle anything it likes: the tree it
 // is running in is never rearranged under it.
 
-#include <d2d1.h>
+#include "platform.h"
 
 #include <algorithm>
 #include <cmath>
@@ -144,13 +144,13 @@ struct Layout {
     //
     // The caller follows this with `Glide(0)`, which is what places a child that has never been
     // placed: nothing glides on the first arrangement.
-    virtual void Arrange(const Room &room, const D2D1_RECT_F &box) = 0;
+    virtual void Arrange(const Room &room, const RectF &box) = 0;
 
     // The part of the host's box this layout places children in: its padding is off. The default is
     // the whole box, and a layout with padding says so here -- which is what lets the debug pass
     // draw the content box, and a hit test ask what the room really is, without every layout having
     // to answer the question twice.
-    virtual D2D1_RECT_F ContentBox(const D2D1_RECT_F &box) const { return box; }
+    virtual RectF ContentBox(const RectF &box) const { return box; }
 
     // The animations this layout owns. Its default body glides each child from where it was drawn
     // toward the rectangle this layout arranged for it, which is what makes a re-arrangement move

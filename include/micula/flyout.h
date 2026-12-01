@@ -41,20 +41,20 @@ struct Flyout;
 // least as wide as the anchor and never past the room the flyout has.
 struct FlyoutLayout : Layout {
     // The control the panel hangs off, in the space the flyout is placed in. Set by the flyout.
-    D2D1_RECT_F anchor = {};
+    RectF anchor = {};
     // The gap between the panel and the anchor, and the margin between the panel and the edge of the
     // page: the same 4 DIPs WinUI leaves around a drop-down's list.
     static constexpr float kGap = 4.0f;
     float gap = kGap;
 
     Want Measure(const Room &room) const override;
-    void Arrange(const Room &room, const D2D1_RECT_F &box) override;
+    void Arrange(const Room &room, const RectF &box) override;
 };
 
 struct Flyout : Layer {
     // What the panel hangs off, in the page's space -- the control's own rectangle, which is the same
     // space the page's children are placed in.
-    D2D1_RECT_F anchor = {};
+    RectF anchor = {};
     // The panel, which is the flyout's one child. Everything else the flyout has is the page under it.
     Widget *panel = nullptr;
     // Told when it has been dismissed, before the fade runs. A control that opened a flyout is what
@@ -128,7 +128,7 @@ struct Flyout : Layer {
                           mid + markerH / 2.0f <= panel->rect.bottom;
     }
 
-    explicit Flyout(D2D1_RECT_F at) : anchor(at) {
+    explicit Flyout(RectF at) : anchor(at) {
         lightDismiss = true;
         onDismiss = [this] {
             if (onClose) onClose();
@@ -148,7 +148,7 @@ struct Flyout : Layer {
     // to the page behind -- and this is what a click outside a list is *for*. `Layer`'s default is its
     // whole rectangle, which a flyout covers the page with, so without this nothing would ever be a
     // click outside it.
-    D2D1_RECT_F Body() const override { return panel ? panel->rect : Layer::Body(); }
+    RectF Body() const override { return panel ? panel->rect : Layer::Body(); }
 
     // The wheel belongs to the flyout rather than to the page behind: an open list is a list to choose
     // from, and a wheel that scrolled the page out from under it -- or left it pointing at a place the
@@ -168,10 +168,10 @@ struct Flyout : Layer {
     // Where the panel may go, in the flyout's own box: the room under the anchor, and the room over
     // it. The layout picks between them; a control that wants to say "under, and only under" overrides
     // this. Here rather than in the layout because the anchor is the flyout's.
-    D2D1_RECT_F RoomBelow(const D2D1_RECT_F &box) const {
+    RectF RoomBelow(const RectF &box) const {
         return { box.left, anchor.bottom, box.right, box.bottom };
     }
-    D2D1_RECT_F RoomAbove(const D2D1_RECT_F &box) const {
+    RectF RoomAbove(const RectF &box) const {
         return { box.left, box.top, box.right, anchor.top };
     }
 
@@ -189,9 +189,9 @@ struct Flyout : Layer {
     // hidden by, the box the flyout's own surface is drawn at, so the rounded rectangle's edges and its
     // shadow travel with the rows' window, and the hit test, which asks it before it will reach anything
     // under a panel that is not showing it yet.
-    D2D1_RECT_F Reveal() const {
+    RectF Reveal() const {
         if (!panel) return {};
-        const D2D1_RECT_F box = panel->placed ? panel->drawn : panel->rect;
+        const RectF box = panel->placed ? panel->drawn : panel->rect;
         const float t = Arrival();
         if (t >= 1.0f) return box;
         const float at = EdgeLine();
@@ -210,7 +210,7 @@ struct Flyout : Layer {
     // the two are the same box the moment the panel has arrived, and the panel being uncovered is exactly
     // the rows being clipped to a box that is still on its way. See `Reveal`.
     bool Clips() const override { return true; }
-    D2D1_RECT_F ClipBox() const override { return Reveal(); }
+    RectF ClipBox() const override { return Reveal(); }
 
     // The panel's own surface: a flyout is over the page rather than part of it, so it gets an opaque
     // fill of its own, a contour and a shadow -- a narrower shadow than a dialog's, because it hangs
@@ -229,7 +229,7 @@ struct Flyout : Layer {
         // its child's surface, so it has to read it the same way -- and it draws it at the reach of the
         // reveal, so that the surface and the window the rows are seen through are one box on every frame
         // of a list opening or closing. See `Reveal`.
-        const D2D1_RECT_F box = Reveal();
+        const RectF box = Reveal();
         p.Shadow(box, 8.0f, 1.0f, 14.0f, 4.0f);
         p.FillRound(box, 8.0f, p.pal->flyoutBg);
         p.StrokeRound(box, 8.0f, p.pal->flyoutStroke);
@@ -243,7 +243,7 @@ inline Want FlyoutLayout::Measure(const Room &room) const {
     return f->panel ? f->panel->Measure(room) : Want(Sizing::Fill, Sizing::Fill);
 }
 
-inline void FlyoutLayout::Arrange(const Room &room, const D2D1_RECT_F &box) {
+inline void FlyoutLayout::Arrange(const Room &room, const RectF &box) {
     Flyout *f = static_cast<Flyout *>(host_);
     if (!f->panel) return;
 
@@ -254,8 +254,8 @@ inline void FlyoutLayout::Arrange(const Room &room, const D2D1_RECT_F &box) {
     Room inner = room;
     inner.width = w;
 
-    const D2D1_RECT_F below = f->RoomBelow(box);
-    const D2D1_RECT_F above = f->RoomAbove(box);
+    const RectF below = f->RoomBelow(box);
+    const RectF above = f->RoomAbove(box);
     const float fitBelow = (std::max)(0.0f, Height(below) - 2.0f * gap);
     const float fitAbove = (std::max)(0.0f, Height(above) - 2.0f * gap);
     const float fitAll = (std::max)(0.0f, Height(box) - 2.0f * gap);

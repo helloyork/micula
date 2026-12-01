@@ -44,11 +44,11 @@ struct Card;
 // `Card::HasWording`. Those two are the only reasons this layout knows what it is arranging.
 struct CardLayout : Layout {
     Want Measure(const Room &room) const override;
-    void Arrange(const Room &room, const D2D1_RECT_F &box) override;
-    D2D1_RECT_F ContentBox(const D2D1_RECT_F &box) const override {
+    void Arrange(const Room &room, const RectF &box) override;
+    RectF ContentBox(const RectF &box) const override {
         return Content(box);
     }
-    D2D1_RECT_F Content(const D2D1_RECT_F &box) const;
+    RectF Content(const RectF &box) const;
     // What the card's text and icon take off the left of the row, gap included.
     float Reserved(const Room &room) const;
 };
@@ -126,9 +126,9 @@ struct Card : Widget {
     // page with no widget behind it: everything else can be read out of the tree, and these three
     // could only be worked out by reading Paint.
     struct Text {
-        D2D1_RECT_F title = {};    // the card's own line, and the room it may use
-        D2D1_RECT_F under = {};    // the line below it, when there is one
-        D2D1_RECT_F value = {};    // the value, when there is one
+        RectF title = {};    // the card's own line, and the room it may use
+        RectF under = {};    // the line below it, when there is one
+        RectF value = {};    // the value, when there is one
         std::wstring said;         // what `value` answered, kept so it is asked once
         bool hasUnder = false;
         bool hasValue = false;
@@ -173,12 +173,12 @@ struct Card : Widget {
         return t;
     }
 
-    virtual D2D1_COLOR_F Background(const Palette &c) const { return c.cardBg; }
+    virtual ColorF Background(const Palette &c) const { return c.cardBg; }
 
     void Paint(const Painter &p) override {
         const Palette &c = *p.pal;
         const Spec &sp = layout->spec;
-        const D2D1_COLOR_F background = Background(c);
+        const ColorF background = Background(c);
         if (borderEdges == edge::kAll && corners.r[0] == corners.r[1] &&
             corners.r[0] == corners.r[2] && corners.r[0] == corners.r[3]) {
             p.FillRound(rect, corners.r[0], background);
@@ -209,7 +209,7 @@ struct Card : Widget {
     int AccessibleType() const override { return UIA_GroupControlTypeId; }
 };
 
-inline D2D1_RECT_F CardLayout::Content(const D2D1_RECT_F &box) const {
+inline RectF CardLayout::Content(const RectF &box) const {
     const auto *card = static_cast<const Card *>(host_);
     return { box.left + spec.cardPad, box.top + spec.cardPad,
              box.right - spec.cardPad - card->trailingSpace, box.bottom - spec.cardPad };
@@ -241,7 +241,7 @@ inline Want CardLayout::Measure(const Room &room) const {
     return Want(Axis::Fill(), Axis::Content((std::max)(spec.cardH, tall + 2 * spec.cardPad)));
 }
 
-inline void CardLayout::Arrange(const Room &room, const D2D1_RECT_F &box) {
+inline void CardLayout::Arrange(const Room &room, const RectF &box) {
     const Card *card = static_cast<const Card *>(host_);
     // **Which end the contents are packed against is what the card has to say.** A card with words on
     // it is a settings row: the words are at the left, the control is at the right end of them, and it
