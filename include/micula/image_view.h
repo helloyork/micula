@@ -13,12 +13,21 @@ namespace micula {
 
 // A static image from disk, centered and fitted inside its layout rectangle.
 struct ImageView : Widget {
-    ImageView(std::wstring path, float width, float height, UINT maxDecodeWidth = 0)
+    ImageView(std::wstring path, float width, float height, UINT maxDecodeWidth = 0,
+              UINT maxDecodeHeight = 0)
         : path_(std::move(path)), width_(width), height_(height),
-          maxDecodeWidth_(maxDecodeWidth) {}
+          maxDecodeWidth_(maxDecodeWidth), maxDecodeHeight_(maxDecodeHeight) {}
 
     void SetSource(std::wstring path) {
+        pixels_.reset();
         path_ = std::move(path);
+        Invalidate();
+    }
+
+    // Call on the UI thread. Null clears the image while a request is pending.
+    void SetPixels(std::shared_ptr<const ImagePixels> pixels) {
+        path_.clear();
+        pixels_ = std::move(pixels);
         Invalidate();
     }
 
@@ -32,7 +41,8 @@ struct ImageView : Widget {
         auto *owner = surface();
         if (!owner || p.rt != owner->dc || width <= 0 || height <= 0) return;
 
-        auto *bitmap = owner->Image(path_, maxDecodeWidth_);
+        auto *bitmap = pixels_ ? owner->Image(pixels_)
+                               : owner->Image(path_, maxDecodeWidth_, maxDecodeHeight_);
         if (!bitmap) return;
 
         const auto size = bitmap->GetSize();
@@ -50,6 +60,8 @@ private:
     float width_;
     float height_;
     UINT maxDecodeWidth_;
+    UINT maxDecodeHeight_;
+    std::shared_ptr<const ImagePixels> pixels_;
 };
 
 }  // namespace micula

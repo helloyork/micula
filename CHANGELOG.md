@@ -6,6 +6,13 @@ library can be: a minor version may break.
 
 ## [Unreleased]
 
+### Added
+
+- Windows ImageView supports width and height decode limits, worker-thread
+  decoding with `DecodeImage`, and UI-thread upload of decoded `ImagePixels`.
+- Windows surfaces provide a bounded image cache and explicit path invalidation
+  for refreshing replaced files or retrying failed loads.
+
 ### Fixed
 
 - Context menus and their submenus follow the owner window while it moves.

@@ -90,6 +90,9 @@
 #include <memory>
 #include <string>
 #include <vector>
+#include <tuple>
+#include <limits>
+#include <wrl/client.h>
 
 #pragma comment(lib, "d2d1.lib")
 #pragma comment(lib, "d3d11.lib")
@@ -830,6 +833,17 @@ struct Layer : Widget {
     Layer *AsLayer() override { return this; }
 };
 
+// Tightly packed rows of premultiplied BGRA8 pixels.
+struct ImagePixels {
+    UINT width = 0;
+    UINT height = 0;
+    std::vector<BYTE> bytes;
+};
+
+// Requires COM on the calling thread. No window or graphics device is needed.
+inline std::shared_ptr<const ImagePixels> DecodeImage(
+    const std::wstring &path, UINT maxW = 0, UINT maxH = 0);
+
 // The window used to walk its *widgets* instead and ask each one `OnTimer(id)`, which required
 // any owner to be in that list: a scroll bar inside a drop-down is not, so its timers arrived
 // nowhere at all -- silently -- and the drop-down carried a forwarder to work around it.
@@ -910,20 +924,23 @@ struct Surface {
     IDCompositionTarget  *compTarget = nullptr;
     IDCompositionVisual  *compVisual = nullptr;
     ID2D1SolidColorBrush *brush = nullptr;
-    // A picture from disk, decoded once and scaled on the way in to `maxW` pixels
-    // wide. Null when the file is not there, which callers draw around rather than
-    // treat as an error: a preview that has not been generated yet is a normal state,
-    // not a fault. Needs COM initialised on this thread, because WIC is COM.
+    // Borrowed until eviction, invalidation, or device release. AddRef to retain it.
     ID2D1Bitmap1 *Image(const std::wstring &path, UINT maxW);
+    ID2D1Bitmap1 *Image(const std::wstring &path, UINT maxW, UINT maxH);
+    ID2D1Bitmap1 *Image(const std::shared_ptr<const ImagePixels> &pixels);
+    void SetImageCacheLimit(std::size_t entries);
+    void InvalidateImage(const std::wstring &path);
 
-    // Pictures from disk keyed by path and decode width, and the caption's icon. Device-bound, so they live next to the
-    // surface that owns them and go with it in `ReleaseDevice` -- a bitmap that outlives its target is
-    // a crash rather than a blank tile.
-    //
-    // A failed load caches a null. A page that shows a grid of pictures asks for all of them on every
-    // paint, and a missing file would otherwise be a failed decode per picture per frame of every
-    // resize.
-    std::map<std::pair<std::wstring, UINT>, ID2D1Bitmap1 *> images;
+    using ImageKey = std::tuple<std::wstring, UINT, UINT, std::shared_ptr<const ImagePixels>>;
+    struct ImageEntry {
+        Microsoft::WRL::ComPtr<ID2D1Bitmap1> bitmap;
+        std::uint64_t lastUsed;
+    };
+    std::map<ImageKey, ImageEntry> images;
+    std::size_t imageCacheLimit = 128;
+    std::uint64_t imageCacheClock = 0;
+    void TrimImageCache(std::size_t limit);
+    ID2D1Bitmap1 *CachedImage(ImageKey key);
     ID2D1Bitmap1 *iconBitmap = nullptr;
 
     // The tree, and the one widget a page builds into: the client area, which is WinUI's
@@ -1903,9 +1920,6 @@ inline void Surface::Resize() {
 }
 
 inline void Surface::ReleaseImages() {
-    for (std::map<std::pair<std::wstring, UINT>, ID2D1Bitmap1 *>::iterator it = images.begin();
-         it != images.end(); ++it)
-        if (it->second) it->second->Release();
     images.clear();
 }
 
@@ -2097,56 +2111,118 @@ inline void Window::EnsureIconBitmap() {
     wic->Release();
 }
 
-// Scaled on the way in, by WIC, not on the way out by Direct2D.
-//
-// Pictures are routinely far larger than they are drawn: nine screenshots at 2560x1440
-// are about seventy megabytes of decoded pixels for a grid of thumbnails a hundred and
-// forty pixels wide. An IWICBitmapScaler in the chain decodes straight into the size
-// that will be drawn, so what reaches the GPU is the thumbnail rather than the
-// wallpaper.
-inline ID2D1Bitmap1 *Surface::Image(const std::wstring &path, UINT maxW) {
-    if (!dc || path.empty()) return nullptr;
-    auto [entry, inserted] = images.try_emplace({path, maxW}, nullptr);
-    if (!inserted) return entry->second;
+inline std::shared_ptr<const ImagePixels> DecodeImage(
+    const std::wstring &path, UINT maxW, UINT maxH) {
+    using Microsoft::WRL::ComPtr;
+    ComPtr<IWICImagingFactory> factory;
+    ComPtr<IWICBitmapDecoder> decoder;
+    ComPtr<IWICBitmapFrameDecode> frame;
+    ComPtr<IWICBitmapScaler> scaler;
+    ComPtr<IWICFormatConverter> converter;
+    UINT width = 0, height = 0;
+    if (path.empty() ||
+        FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+                                IID_PPV_ARGS(factory.GetAddressOf()))) ||
+        FAILED(factory->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ,
+                                                   WICDecodeMetadataCacheOnDemand, &decoder)) ||
+        FAILED(decoder->GetFrame(0, &frame)) ||
+        FAILED(frame->GetSize(&width, &height)) || !width || !height)
+        return {};
 
-    IWICImagingFactory *wic = nullptr;
-    if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
-                                IID_PPV_ARGS(&wic))) || !wic)
-        return nullptr;
+    UINT w = maxW ? std::min(width, maxW) : width;
+    UINT h = maxH ? std::min(height, maxH) : height;
+    if (std::uint64_t(w) * height <= std::uint64_t(h) * width)
+        h = std::max(1u, UINT(std::uint64_t(height) * w / width));
+    else
+        w = std::max(1u, UINT(std::uint64_t(width) * h / height));
 
-    IWICBitmapDecoder *dec = nullptr;
-    IWICBitmapFrameDecode *frame = nullptr;
-    IWICBitmapScaler *scaler = nullptr;
-    IWICFormatConverter *conv = nullptr;
-    ID2D1Bitmap1 *out = nullptr;
-    UINT w = 0, h = 0;
-    if (SUCCEEDED(wic->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ,
-                                                 WICDecodeMetadataCacheOnDemand, &dec)) &&
-        dec && SUCCEEDED(dec->GetFrame(0, &frame)) && frame &&
-        SUCCEEDED(frame->GetSize(&w, &h)) && w && h &&
-        SUCCEEDED(wic->CreateBitmapScaler(&scaler)) && scaler) {
-        const UINT tw = maxW && w > maxW ? maxW : w;
-        const UINT th = tw == w ? h : (UINT)((unsigned long long)h * tw / w);
-        if (SUCCEEDED(scaler->Initialize(frame, tw, th ? th : 1,
-                                         WICBitmapInterpolationModeFant)) &&
-            SUCCEEDED(wic->CreateFormatConverter(&conv)) && conv &&
-            SUCCEEDED(conv->Initialize(scaler, GUID_WICPixelFormat32bppPBGRA,
-                                       WICBitmapDitherTypeNone, nullptr, 0.0,
-                                       WICBitmapPaletteTypeMedianCut))) {
-            const D2D1_BITMAP_PROPERTIES1 props = D2D1::BitmapProperties1(
-                D2D1_BITMAP_OPTIONS_NONE,
-                D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
-            dc->CreateBitmapFromWicBitmap(conv, &props, &out);
-        }
+    constexpr UINT maxBytes = (std::numeric_limits<UINT>::max)();
+    if (w > maxBytes / 4 || h > maxBytes / (w * 4)) return {};
+    IWICBitmapSource *source = frame.Get();
+    if (w != width || h != height) {
+        if (FAILED(factory->CreateBitmapScaler(&scaler)) ||
+            FAILED(scaler->Initialize(source, w, h, WICBitmapInterpolationModeFant)))
+            return {};
+        source = scaler.Get();
     }
-    if (conv)   conv->Release();
-    if (scaler) scaler->Release();
-    if (frame)  frame->Release();
-    if (dec)    dec->Release();
-    wic->Release();
+    if (FAILED(factory->CreateFormatConverter(&converter)) ||
+        FAILED(converter->Initialize(source, GUID_WICPixelFormat32bppPBGRA,
+                                     WICBitmapDitherTypeNone, nullptr, 0.0,
+                                     WICBitmapPaletteTypeCustom)))
+        return {};
 
-    entry->second = out;
-    return out;
+    auto pixels = std::make_shared<ImagePixels>();
+    pixels->width = w;
+    pixels->height = h;
+    const UINT stride = w * 4;
+    pixels->bytes.resize(stride * h);
+    if (FAILED(converter->CopyPixels(nullptr, stride, stride * h, pixels->bytes.data())))
+        return {};
+    return pixels;
+}
+
+inline void Surface::TrimImageCache(std::size_t limit) {
+    while (images.size() > limit) {
+        auto oldest = std::min_element(images.begin(), images.end(), [](const auto &a, const auto &b) {
+            return a.second.lastUsed < b.second.lastUsed;
+        });
+        images.erase(oldest);
+    }
+}
+
+inline void Surface::SetImageCacheLimit(std::size_t entries) {
+    imageCacheLimit = std::max(std::size_t(1), entries);
+    TrimImageCache(imageCacheLimit);
+}
+
+inline void Surface::InvalidateImage(const std::wstring &path) {
+    if (path.empty()) return;
+    auto entry = images.lower_bound({path, 0, 0, {}});
+    while (entry != images.end() && std::get<0>(entry->first) == path)
+        entry = images.erase(entry);
+    if (hwnd) InvalidateRect(hwnd, nullptr, FALSE);
+}
+
+inline ID2D1Bitmap1 *Surface::Image(const std::wstring &path, UINT maxW) {
+    return Image(path, maxW, 0);
+}
+
+inline ID2D1Bitmap1 *Surface::Image(const std::wstring &path, UINT maxW, UINT maxH) {
+    return path.empty() ? nullptr : CachedImage({path, maxW, maxH, {}});
+}
+
+inline ID2D1Bitmap1 *Surface::Image(const std::shared_ptr<const ImagePixels> &pixels) {
+    return pixels ? CachedImage({{}, 0, 0, pixels}) : nullptr;
+}
+
+inline ID2D1Bitmap1 *Surface::CachedImage(ImageKey key) {
+    if (!dc) return nullptr;
+    auto hit = images.find(key);
+    if (hit != images.end()) {
+        hit->second.lastUsed = ++imageCacheClock;
+        return hit->second.bitmap.Get();
+    }
+
+    const auto &[path, maxW, maxH, supplied] = key;
+    const UINT limit = dc->GetMaximumBitmapSize();
+    const auto pixels = supplied ? supplied :
+        DecodeImage(path, maxW ? std::min(maxW, limit) : limit,
+                          maxH ? std::min(maxH, limit) : limit);
+    Microsoft::WRL::ComPtr<ID2D1Bitmap1> bitmap;
+    if (pixels && pixels->width && pixels->height &&
+        pixels->width <= limit && pixels->height <= limit &&
+        pixels->width <= (std::numeric_limits<UINT>::max)() / 4 &&
+        pixels->bytes.size() / (std::uint64_t(pixels->width) * 4) >= pixels->height) {
+        const auto props = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_NONE,
+            D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
+            96.0f, 96.0f);
+        if (FAILED(dc->CreateBitmap(D2D1::SizeU(pixels->width, pixels->height),
+                                    pixels->bytes.data(), pixels->width * 4, &props, &bitmap)))
+            return nullptr;
+    }
+    TrimImageCache(imageCacheLimit - 1);
+    auto entry = images.emplace(std::move(key), ImageEntry{std::move(bitmap), ++imageCacheClock});
+    return entry.first->second.bitmap.Get();
 }
 
 inline void Window::PaintCaption(const Painter &p) {
