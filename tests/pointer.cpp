@@ -65,5 +65,33 @@ int main() {
         Require(!pane->hover && pane->HotRow() == -1 && pane->hot[1] == 0,
                 "hover exit must clear the row highlight");
     }
+    for (const bool blur : {false, true}) {
+        struct Edit : View {
+            bool Focusable() const override { return true; }
+            void OnBlur() override { ++commits; }
+            int commits{};
+        };
+        for (auto hand : {Surface::Hand::Mouse, Surface::Hand::Finger}) {
+            Surface host;
+            host.content = std::make_unique<View>();
+            host.content->host = &host;
+            host.content->rect = Rect(0, 0, 300, 240);
+            auto* flyout = host.content->Add(new Flyout(Rect(16, 8, 180, 14)));
+            flyout->rect = host.content->rect;
+            flyout->arrive.Set(1);
+            flyout->blurOnBlankPress = blur;
+            auto* panel = flyout->Add(new View());
+            panel->rect = Rect(16, 32, 180, 150);
+            auto* edit = panel->Add(new Edit());
+            edit->rect = Rect(4, 4, 120, 26);
+            host.SetFocusTo(edit);
+            // Hit the non-focusable panel below its editor.
+            host.PressAt(40, 124, hand);
+            host.ReleaseAt(hand);
+            Require((host.focused == nullptr) == blur && edit->commits == (blur ? 1 : 0),
+                    "a blank layer press must follow that layer's focus policy");
+            Require(!flyout->Leaving(), "pressing inside a form must not dismiss it");
+        }
+    }
     std::puts("PASS: navigation press before selection and hover/exit tree state");
 }

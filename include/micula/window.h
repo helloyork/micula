@@ -744,6 +744,8 @@ struct Layer : Widget {
     bool modal = true;
     bool lightDismiss = false;
     bool smoke = false;
+    // Keep picker focus by default. Form layers can commit an edit on blank presses.
+    bool blurOnBlankPress = false;
     // Esc closes it: the window offers Esc to the top layer before the page's cancel. A layer that
     // must not be closed this way -- a dialog with a job still running -- says so.
     bool escape = true;
@@ -2862,10 +2864,12 @@ inline void Surface::PressAt(float x, float y, Hand hand) {
         // **A layer is the exception**, and it is why this is not simply the `else` branch: it
         // covers the page, so a click inside one -- a question's dim, the row of a list a drop-down
         // opened -- belongs to the layer, and what is on a layer has its own focus. A click between
-        // its rows must not take the ring off whatever the page put there.
+        // its rows must not take the ring off whatever the page put there. A form
+        // layer may instead commit the edit that currently holds its focus.
         Layer *const top = TopLayer();
         if (w->Focusable()) SetFocusTo(w);
-        else if (!top || !top->Holds(w)) SetFocusTo(nullptr);
+        else if (!top || !top->Holds(w) || (top->blurOnBlankPress && top->Holds(focused)))
+            SetFocusTo(nullptr);
         // From the message rather than from GetCursorPos, and the difference is not
         // theoretical: the pointer can have moved between the click being queued and
         // this running, and a press position that disagrees with the hit test by a
