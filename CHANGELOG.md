@@ -26,6 +26,7 @@ library can be: a minor version may break.
 
 ### Fixed
 
+- Flyout transitions keep the frame loop awake even when the reveal is still empty. Backdrop presses dismiss a layer only after it has fully appeared, and closing a layer schedules its removal.
 - Context menus and their submenus follow the owner window while it moves.
 - Windows tooltips can describe disabled controls without making them interactive.
 

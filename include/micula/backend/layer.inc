@@ -30,6 +30,7 @@ struct Layer : Widget {
 
     bool Leaving() const { return leaving; }
     bool HasLeft() const { return leaving && !arrive.Wants(arrive.to); }
+    bool BackdropReady() const { return !leaving && Arrival() >= 1.0f; }
 
     bool Animating() const override { return Widget::Animating() || arrive.Wants(arrive.to); }
     void Tick(float dt) override {
@@ -52,7 +53,7 @@ struct Layer : Widget {
     // a layer *covers* the page, so a click that misses its content lands on the layer itself
     // rather than on a control beside it.
     void OnPress(float x, float y) override {
-        if (!lightDismiss || !onDismiss) return;
+        if (!lightDismiss || !onDismiss || !BackdropReady()) return;
         if (!Inside(Body(), x, y)) Close();
     }
 

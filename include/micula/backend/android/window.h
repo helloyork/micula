@@ -27,6 +27,7 @@ struct Surface {
     Fonts fonts;
     Palette pal=MakePalette(DarkTheme());
     bool layoutDirty=true, showFocusRing=false, tearingDown=false;
+    bool layerCleanupPending=false;
     int dispatchDepth=0;
     std::vector<std::unique_ptr<Widget>> retired;
     Widget *focused=nullptr, *capture=nullptr, *hovered=nullptr;
@@ -163,7 +164,7 @@ struct Surface {
         // Layout glides and layer transitions can change the hit under a still pen.
         RefreshHover();
         --dispatchDepth; retired.clear();
-        int delay=Animating()||AnimationWanted()||layoutDirty?16:-1;
+        int delay=Animating()||AnimationWanted()||layoutDirty||layerCleanupPending?16:-1;
         timers.erase(std::remove_if(timers.begin(),timers.end(),[](auto &t){return t.expired();}),timers.end());
         for (const auto &weak:timers) if (auto s=weak.lock()) if (s->active) {
             const int left=static_cast<int>((std::min)(std::uint64_t(60000),s->due>now?s->due-now:1));

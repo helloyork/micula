@@ -50,7 +50,7 @@ inline PointF Widget::Cursor() const {
     return Point(w->pointerX - o.x, w->pointerY - o.y);
 }
 
-inline RectF Widget::VisibleArea() const {
+inline RectF Widget::VisibleArea(bool includeOwnClip) const {
     Surface *w = surface();
     if (!w || !w->content) return RectF{ 0, 0, 0, 0 };
     // **Every container above it that is a window onto its children, intersected**, with the page's own
@@ -67,7 +67,7 @@ inline RectF Widget::VisibleArea() const {
     const PointF at = w->OriginOf(root);
     RectF out = { root->rect.left + at.x - mine.x, root->rect.top + at.y - mine.y,
                         root->rect.right + at.x - mine.x, root->rect.bottom + at.y - mine.y };
-    for (const Widget *box = this; box; box = box->parent) {
+    for (const Widget *box = includeOwnClip ? this : parent; box; box = box->parent) {
         if (!box->Clips()) continue;
         // The box is the one the window *shows*, which for a container that is showing only a part of
         // itself is that part -- a control in a panel that is still arriving is told the room it can be
@@ -87,11 +87,11 @@ inline RectF Widget::VisibleArea() const {
     return out;
 }
 
-inline bool Widget::Seen() const {
+inline bool Widget::Seen(bool includeOwnClip) const {
     // Nowhere to be unseen: a tree with no surface runs no frames at all, and a widget that is still
     // being built would otherwise be quiet about its own animation.
     if (!surface()) return true;
-    const RectF seen = VisibleArea();
+    const RectF seen = VisibleArea(includeOwnClip);
     const RectF box = placed ? drawn : rect;
     return (std::max)(box.left, seen.left) < (std::min)(box.right, seen.right) &&
            (std::max)(box.top, seen.top) < (std::min)(box.bottom, seen.bottom);
@@ -166,6 +166,7 @@ inline Layer *Surface::LeavingIn(Widget *w) {
 }
 
 inline void Surface::DropGoneLayers() {
+    layerCleanupPending = false;
     if (content) DropGoneIn(content.get());
 }
 
@@ -183,6 +184,7 @@ inline void Surface::DropGoneIn(Widget *w) {
         // time, so that a second layer still fading is not taken with it.
         if (focused && child->Holds(focused)) focused = nullptr;
         if (capture && child->Holds(capture)) capture = nullptr;
+        if (hovered && child->Holds(hovered)) hovered = nullptr;
         // Retired rather than deleted while a message is being dispatched: the page was told inside
         // a callback of its own, and a page that kept a pointer to the layer has a live object to
         // read until that message returns. See Surface::retired.
@@ -227,6 +229,10 @@ inline void Layer::Close() {
         // nothing waits for a fade that is never going to run.
         arrive.Set(0.0f);
         visible = false;
+    }
+    if (Surface *w = surface()) {
+        if (HasLeft()) w->layerCleanupPending = true;
+        w->Invalidate();
     }
     if (onDismiss) onDismiss();
 }

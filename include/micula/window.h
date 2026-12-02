@@ -901,6 +901,7 @@ struct Surface {
     // because an arrangement is one walk from the root -- a widget whose parent has not been arranged
     // has no rectangle whose subtree could be arranged on its own.
     bool layoutDirty = true;
+    bool layerCleanupPending = false;
 
     // **How many times this surface's device-tied resources have been thrown away.** A widget that keeps
     // something made from the device -- a bitmap, a colour brush a text layout draws a run with -- has no
@@ -947,7 +948,7 @@ struct Surface {
     // all. A surface nobody can see wants none -- which is why an animation in a minimised window
     // costs nothing, and why scrolling a control out of the viewport stops the frames it was using.
     bool WantsFrame() const {
-        return Visible() && (layoutDirty || Animating() || AnimationWanted());
+        return Visible() && (layoutDirty || layerCleanupPending || Animating() || AnimationWanted());
     }
 
     // ---- input ------------------------------------------------------------------------------------
@@ -2261,7 +2262,7 @@ inline void Surface::DismissOthers(Widget *except, float x, float y) {
     }
     for (size_t i = 0; i < stop; i++) {
         Layer *l = layers[i];
-        if (l->Holds(except)) continue;
+        if (l->Holds(except) || !l->BackdropReady()) continue;
         const D2D1_POINT_2F o = OriginOf(l);
         if (Inside(l->Body(), x - o.x, y - o.y)) continue;
         l->Dismiss();
