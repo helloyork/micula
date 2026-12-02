@@ -23,6 +23,7 @@
 
 #include "flyout.h"
 #include "glyphs.h"
+#include "icon.h"
 #include "scroll_view.h"
 #include "stack_layout.h"
 
@@ -136,6 +137,7 @@ struct DropMark : Widget {
 
 struct DropDown : Widget {
     std::vector<std::wstring> options;
+    std::vector<Icon> optionIcons;
     int selected = 0;
     std::function<void(int)> onChange;
     // Whether the choice is a ring. Off, the list has two ends, and a step past one of them has nowhere
@@ -236,6 +238,15 @@ struct DropDown : Widget {
         return micula::Want(Axis::Fill(), Axis::Fixed(RowH()));
     }
 
+    float OptionIconSpace() const { return optionIcons.empty() ? 0.0f : 24.0f; }
+
+    void PaintOption(const Painter &p, int i, D2D1_RECT_F label, const D2D1_COLOR_F &color) const {
+        if (static_cast<std::size_t>(i) < optionIcons.size() && optionIcons[i])
+            optionIcons[i].Paint(p, {label.left, label.top, label.left + 18, label.bottom}, color, p.font->icon);
+        label.left += OptionIconSpace();
+        if (label.left < label.right) p.Text(options[i], label, p.font->body, color);
+    }
+
     void Paint(const Painter &p) override {
         const Palette &c = *p.pal;
         p.FillRound(rect, metric::kRadiusControl,
@@ -243,8 +254,8 @@ struct DropDown : Widget {
                              : Mix(c.controlBg, c.controlBgHover, open ? 1.0f : hoverT));
         p.StrokeRound(rect, metric::kRadiusControl, c.controlStroke);
         if (selected >= 0 && selected < (int)options.size())
-            p.Text(options[selected], { rect.left + 11, rect.top, rect.right - 32, rect.bottom },
-                   p.font->body, enabled ? c.textPrimary : c.textDisabled);
+            PaintOption(p, selected, { rect.left + 11, rect.top, rect.right - 32, rect.bottom },
+                        enabled ? c.textPrimary : c.textDisabled);
         p.Text(glyph::kChevronDown, { rect.right - 28, rect.top, rect.right, rect.bottom },
                p.font->icon, c.textSecondary);
         if (ShowFocusRing()) {
@@ -553,7 +564,7 @@ struct DropDownList : Widget {
         if (room.fonts)
             for (const std::wstring &o : dd->options)
                 text = (std::max)(text, room.fonts->Measure(room.fonts->body, o));
-        const float w = 2 * DropDown::kPad + 2 * kTextPad + text + ScrollBar::kSize + 2;
+        const float w = 2 * DropDown::kPad + 2 * kTextPad + text + dd->OptionIconSpace() + ScrollBar::kSize + 2;
         return micula::Want(Axis::Content(w),
                             Axis::Content(2 * DropDown::kPad + RowH() * (float)Count()));
     }
@@ -601,8 +612,8 @@ struct DropDownList : Widget {
             if (i == lit && enabled && dd->enabled)
                 p.FillRound(row, metric::kRadiusControl,
                             pressed && enabled ? c.subtlePressed : c.subtleHover);
-            p.Text(dd->options[i], { row.left + kTextPad, row.top, row.right, row.bottom },
-                   p.font->body, enabled && dd->enabled ? c.textPrimary : c.textDisabled);
+            dd->PaintOption(p, i, { row.left + kTextPad, row.top, row.right, row.bottom },
+                            enabled && dd->enabled ? c.textPrimary : c.textDisabled);
         }
     }
 

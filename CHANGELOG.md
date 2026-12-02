@@ -8,6 +8,8 @@ library can be: a minor version may break.
 
 ### Added
 
+- Dropdowns can show optional icons in the collapsed control and its option list.
+
 - Windows form layers can clear focus when the user presses blank space inside the layer.
 
 - Windows ImageView supports width and height decode limits, worker-thread
