@@ -8,6 +8,8 @@ library can be: a minor version may break.
 
 ### Added
 
+- Windows menus support right-aligned anchors for toolbar buttons.
+
 - Dropdowns can show optional icons in the collapsed control and its option list.
 
 - Windows form layers can clear focus when the user presses blank space inside the layer.

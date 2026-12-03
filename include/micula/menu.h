@@ -256,6 +256,8 @@ struct Menu : Popup {
     struct Anchor {
         POINT at = {};
         POINT flip = {};
+        // For a toolbar, put the panel's right edge at `at` and fall back to its left edge at `flip`.
+        bool rightAligned = false;
     };
     void OpenAt(const std::function<void(Menu &)> &build, const Anchor &a) {
         Close();
@@ -293,7 +295,12 @@ struct Menu : Popup {
         // point is where the hand is rather than the middle of a control: the row under the hand is the
         // row the hand is on.
         float x = px, y = py;
-        if (x + panelW > right) x = (float)a.flip.x / scale - panelW;
+        if (a.rightAligned) {
+            x = px - panelW;
+            if (x < left) x = (float)a.flip.x / scale;
+        } else if (x + panelW > right) {
+            x = (float)a.flip.x / scale - panelW;
+        }
         if (y + panelH > bottom) y = py - panelH;
         x = (std::max)(left, (std::min)(x, right - panelW));
         y = (std::max)(top, (std::min)(y, bottom - panelH));
@@ -1043,9 +1050,12 @@ struct Menus {
     // that has no menus is. Public because a page may want one somewhere the hand is not: a button's
     // `onClick`, a shortcut of its own.
     bool Open(Widget *w, POINT at) {
+        return OpenAnchored(w, {at, at});
+    }
+    bool OpenAnchored(Widget *w, const Menu::Anchor &at) {
         Widget *target = w ? w->MenuTarget() : nullptr;
         if (!target || !surface.app) return false;
-        menu.Open(target->contextMenu, at);
+        menu.OpenAt(target->contextMenu, at);
         if (!menu.Shown()) return false;
         GetWindowRect(surface.hwnd, &owner_box);
         // **A popup nothing pumps is a window that never draws.** The same call a tip makes, and for the
