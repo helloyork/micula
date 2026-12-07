@@ -583,8 +583,15 @@ struct Menu : Popup {
             return (sub && sub->Shown()) ? sub->TakeInput(m, wp, lp) : OnMessage(m, wp, lp);
         case WM_MOUSEMOVE:
         case WM_NCMOUSEMOVE:
-            // Eaten so that nothing under the menu lights up behind it: the pointer is over the menu, and a
-            // control waking up under its shadow is a control that is doing something nobody asked it to.
+            // A move delivered to the owner is outside the popup, including over its transparent
+            // shadow. Clear mouse highlights even when the popup did not receive a leave message.
+            for (Menu *movedOff = this; movedOff && movedOff->Shown(); movedOff = movedOff->sub.get()) {
+                if (movedOff->highlightByHover) {
+                    movedOff->moved = false;
+                    movedOff->ClearPointerHighlight();
+                }
+            }
+            // The owner should not highlight a control underneath an open menu.
             return true;
         case WM_MOUSEWHEEL: {
             // **A turn that lands here is the menu's too.** A wheel is sent to the window under the pointer,

@@ -24,6 +24,7 @@ library can be: a minor version may break.
 
 - Context menus and their submenus follow the owner window while it moves.
 - Menu rows clear pointer hover over separators, padding, and outside the menu.
+- Desktop-owned menus also clear pointer hover when the owner receives the next pointer move.
 - Windows tooltips can describe disabled controls without making them interactive.
 
 - Disabled toggle switches retain a muted accent when switched on.
