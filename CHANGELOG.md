@@ -9,6 +9,7 @@ library can be: a minor version may break.
 ### Added
 
 - Windows menus support right-aligned anchors for toolbar buttons.
+- Windows menus can use a smaller vertical work-area inset for notification area buttons.
 
 - Dropdowns can show optional icons in the collapsed control and its option list.
 
@@ -22,6 +23,7 @@ library can be: a minor version may break.
 ### Fixed
 
 - Context menus and their submenus follow the owner window while it moves.
+- Menu rows clear pointer hover over separators, padding, and outside the menu.
 - Windows tooltips can describe disabled controls without making them interactive.
 
 - Disabled toggle switches retain a muted accent when switched on.
