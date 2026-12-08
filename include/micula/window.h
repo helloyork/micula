@@ -87,6 +87,7 @@
 #include <atomic>
 #include <functional>
 #include <map>
+#include "key_combination.h"
 #include <memory>
 #include <string>
 #include <vector>
@@ -820,6 +821,7 @@ struct Layer : Widget {
     virtual std::vector<Widget *> FocusRing() { return {}; }
     // Enter, when nothing in the layer holds the focus. The page's `OnDefaultAction()` is what is
     // left after this.
+    virtual bool ShortcutInput(UINT, WPARAM, LPARAM) { return false; }
     virtual Widget *DefaultButton() { return nullptr; }
 
     // Esc, offered by the window to the top layer first. True means it was taken.
@@ -1504,6 +1506,22 @@ struct Window : Surface {
     // says otherwise -- `kDwmBackdropAcrylic` is the translucent one, `kDwmBackdropTabbed` Mica
     // Alt, `kDwmBackdropNone` a flat window. Set it before `Create`; a page that switches
     // material at run time sets it and calls `ApplyThemeToFrame()`.
+    // UI thread. The application owns IDs in [0, 0xbfff].
+    bool RegisterShortcut(int id, KeyCombination chord, std::function<void()> callback) {
+        if (!hwnd || id < 0 || id > 0xbfff || !callback || !chord.Valid() || shortcuts.count(id))
+            return false;
+        if (!RegisterHotKey(hwnd, id, chord.modifiers | MOD_NOREPEAT, chord.key)) return false;
+        shortcuts.emplace(id, std::move(callback));
+        return true;
+    }
+    bool RemoveShortcut(int id) {
+        if (!shortcuts.count(id) || !UnregisterHotKey(hwnd, id)) return false;
+        shortcuts.erase(id);
+        return true;
+    }
+private:
+    std::map<int, std::function<void()>> shortcuts;
+public:
     DWORD backdrop = kDwmBackdropMainWindow;
     bool resizable = false;
     // How Create shows the window. SW_HIDE leaves it hidden for the program to show
@@ -5453,6 +5471,22 @@ inline LRESULT CALLBACK Window::Proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     // left for this window to go on handling. See `Surface::onInput`.
     if (self->onInput && self->onInput(m, wp, lp)) return 0;
 
+    if ((m >= WM_KEYFIRST && m <= WM_KEYLAST) || m == WM_HOTKEY) {
+        if (Layer *layer = self->TopLayer()) {
+            if (layer->ShortcutInput(m, wp, lp)) {
+                self->Invalidate();
+                return 0;
+            }
+        }
+    }
+    if (m == WM_HOTKEY) {
+        auto found = self->shortcuts.find(static_cast<int>(wp));
+        if (found != self->shortcuts.end()) {
+            auto callback = found->second;
+            callback();
+            return 0;
+        }
+    }
     switch (m) {
     case WM_NCCALCSIZE: {
         // The whole window becomes client area, which is what lets the backdrop reach
@@ -5869,6 +5903,8 @@ inline LRESULT CALLBACK Window::Proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     case WM_DESTROY:
         // Before it stops being a window: the deferred calls that never arrived are freed
         // here. See DrainInvokes.
+        for (const auto &entry : self->shortcuts) UnregisterHotKey(h, entry.first);
+        self->shortcuts.clear();
         DrainInvokes(h);
         self->alive = false;
         // The device, the fonts and the Write factory are this window's own and go with it. The

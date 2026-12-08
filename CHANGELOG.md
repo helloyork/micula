@@ -8,6 +8,10 @@ library can be: a minor version may break.
 
 ### Added
 
+- Windows supports global shortcut registration and serializable key combinations.
+  Shortcut controls display editable or read-only keycaps, with a recording dialog
+  that supports reset, clear, configurable modifier requirements, and conflict warnings.
+
 - Windows menus support right-aligned anchors for toolbar buttons.
 - Windows menus can use a smaller vertical work-area inset for notification area buttons.
 

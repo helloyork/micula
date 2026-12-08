@@ -147,4 +147,8 @@ if(MICULA_BUILD_TESTS)
     add_executable(micula-app-loop-test tests/app_loop.cpp)
     target_link_libraries(micula-app-loop-test PRIVATE micula::micula)
     add_test(NAME micula-app-loop COMMAND micula-app-loop-test)
+
+    add_executable(micula-shortcut-test tests/shortcut.cpp)
+    target_link_libraries(micula-shortcut-test PRIVATE micula::micula)
+    add_test(NAME micula-shortcut COMMAND micula-shortcut-test)
 endif()
