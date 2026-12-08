@@ -173,6 +173,7 @@ struct Layout {
     float glideSnap = 0.5f;
     // During a vertical reflow, reveal entering children between retained siblings.
     bool occludeMovingChildren = false;
+    float occlusionGap = 0.0f;
     void TrackOccludingChildren();
     bool IsEnteringChild(const Widget &child) const;
 

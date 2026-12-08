@@ -42,6 +42,7 @@ int main(){
     host.DropGoneLayers();Check(root->children.empty()&&!host.layerCleanupPending,"cleanup must clear pending state");
     root->SetLayout(new CustomLayout([](auto*, const auto&, const auto&) {}));
     root->layout->occludeMovingChildren = true;
+    root->layout->occlusionGap = 3;
     auto *first = root->Add(new Panel());
     auto *second = root->Add(new Panel());
     auto *third = root->Add(new Panel());
@@ -55,11 +56,12 @@ int main(){
     root->layout->TrackOccludingChildren();
     second->visible = third->visible = true;
     root->layout->TrackOccludingChildren();
-    tail->rect = Rect(0, 100, 100, 30);
+    tail->rect = Rect(0, 104, 100, 30);
     tail->drawn = Rect(0, 55, 100, 30);
     tail->opacity = .5f;
     Check(MovingChild(*tail) && host.HitTest(10, 60) == tail, "retained row must occlude while it also moves");
     Check(host.HitTest(10, 45) == second, "the open gap must reveal the entering row");
+    Check(!host.HitTest(10, 53), "the reveal must leave three DIPs before the moving retained row");
     Check(!host.HitTest(10, 90), "entering rows must not appear below the retained row");
     tail->drawn = tail->rect;
     Check(host.HitTest(10, 90) == third, "the whole gap must be available at the destination");

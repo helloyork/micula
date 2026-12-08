@@ -10,6 +10,7 @@ library can be: a minor version may break.
 
 - Windows text boxes can display borderless selectable text and customize their clear button.
 - Vertical layouts can reveal entering children between retained siblings during glides.
+  They can retain a small gutter at the reveal edge.
 - Windows Painter exposes the shared ellipse drawing method.
 
 - Public geometry, color, text-format and key-code aliases match the Android branch,

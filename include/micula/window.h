@@ -1998,12 +1998,18 @@ inline RectF ChildRevealBox(Widget &host, Widget &child) {
         if (&sibling == &child) { afterChild = true; continue; }
         if (!sibling.visible || sibling.AsLayer() || host.layout->IsEnteringChild(sibling)) continue;
         if (afterChild) {
-            bounds.bottom = (std::min)(bounds.bottom, ChildPaintBox(sibling).top);
+            const float gap = std::clamp(sibling.rect.top - child.rect.bottom, 0.0f,
+                                         (std::max)(0.0f, host.layout->occlusionGap));
+            bounds.bottom = (std::min)(bounds.bottom, ChildPaintBox(sibling).top - gap);
             break;
         }
         before = &sibling;
     }
-    if (before) bounds.top = (std::max)(bounds.top, ChildPaintBox(*before).bottom);
+    if (before) {
+        const float gap = std::clamp(child.rect.top - before->rect.bottom, 0.0f,
+                                     (std::max)(0.0f, host.layout->occlusionGap));
+        bounds.top = (std::max)(bounds.top, ChildPaintBox(*before).bottom + gap);
+    }
     return bounds;
 }
 
