@@ -11,3 +11,13 @@ CMakeUserPresets.json
 *.ilk
 *.exp
 *.lib
+
+# Android/Gradle local state and generated binaries.
+/android/.gradle/
+/android/.kotlin/
+/android/local.properties
+/android/**/build/
+/android/**/.cxx/
+
+# Optional local font for private debug-demo builds only.
+/android/demo/src/debug/assets/fonts/SegoeFluentIcons.ttf
