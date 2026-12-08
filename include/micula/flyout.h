@@ -66,6 +66,7 @@ struct Flyout : Layer {
     // Windows 11's combo box does, and what makes a choice read as a swap rather than as a menu. Both
     // are y values, and the room has the last word either way.
     bool  linedUp = false;
+    float topInset = 0.0f;
     float panelLine = 0.0f;
     float anchorLine = 0.0f;
     // Where the **marker** goes, which is the panel's line until the list inside the panel is scrolled.
@@ -258,7 +259,8 @@ inline void FlyoutLayout::Arrange(const Room &room, const D2D1_RECT_F &box) {
     const D2D1_RECT_F above = f->RoomAbove(box);
     const float fitBelow = (std::max)(0.0f, Height(below) - 2.0f * gap);
     const float fitAbove = (std::max)(0.0f, Height(above) - 2.0f * gap);
-    const float fitAll = (std::max)(0.0f, Height(box) - 2.0f * gap);
+    const float usableTop = (std::min)(box.bottom, box.top + f->topInset + gap);
+    const float fitAll = (std::max)(0.0f, box.bottom - gap - usableTop);
 
     // **Measured in the room the panel will really be given.** One side of the anchor for a panel that
     // hangs off it, and the whole page for one that is lined up with it -- a combo box's list reaches
@@ -282,7 +284,7 @@ inline void FlyoutLayout::Arrange(const Room &room, const D2D1_RECT_F &box) {
     if (f->linedUp && f->rowsAbove >= 0.0f) {
         // **Rows above and below, and the alignment under them**: the panel is as tall as the rows it was
         // told to show, with a stable slot on the anchor line -- see `Flyout::rowsAbove`.
-        height = 2.0f * f->rowPad + f->rowH * (f->rowsAbove + 1.0f + f->rowsBelow);
+        height = (std::min)(fitAll, 2.0f * f->rowPad + f->rowH * (f->rowsAbove + 1.0f + f->rowsBelow));
     } else if (f->rowH > 0.0f && height > 2.0f * f->rowPad) {
         const float rows = std::floor((height - 2.0f * f->rowPad) / f->rowH);
         height = 2.0f * f->rowPad + f->rowH * (std::max)(1.0f, rows);
@@ -295,8 +297,8 @@ inline void FlyoutLayout::Arrange(const Room &room, const D2D1_RECT_F &box) {
 
     float top;
     if (f->linedUp) {
-        const float most = (std::max)(box.top + gap, box.bottom - gap - height);
-        top = std::clamp(f->anchorLine - f->panelLine, box.top + gap, most);
+        const float most = (std::max)(usableTop, box.bottom - gap - height);
+        top = std::clamp(f->anchorLine - f->panelLine, usableTop, most);
     } else {
         top = up ? f->anchor.top - gap - height : f->anchor.bottom + gap;
     }

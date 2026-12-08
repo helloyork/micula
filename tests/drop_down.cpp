@@ -50,6 +50,19 @@ int main(){
         Check(f.Mark()>std::min(start,target)&&f.Mark()<std::max(start,target),"end marker must interpolate");
         f.Rest();Check(Near(f.Mark(),target),"end marker must arrive at selected row");
     }
+    // An application can own a root that extends behind the title bar.
+    struct CaptionSurface final : Surface {
+        float PopupTopInset() const override { return 32; }
+    } caption;
+    for (const int count : {5, 40}) {
+        Fixture inset(400, 48, count, count - 1);
+        inset.root.host = &caption;
+        inset.dd->Press(false);
+        inset.Rest();
+        const auto box = inset.dd->scroll->rect;
+        Check(box.top >= 35.99f && box.bottom <= 396.01f, "dropdown must stay below the caption");
+        Check(Near(std::fmod(Height(box) - 8, 32), 0), "inset dropdown must retain whole rows");
+    }
     // A short list stays complete, and its clamped mark must traverse the rows.
     Fixture clamped(400,13,3,0);clamped.Rest();
     Check(Near(Height(clamped.dd->scroll->rect),104),"short list must show all rows");

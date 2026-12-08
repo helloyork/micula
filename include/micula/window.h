@@ -447,6 +447,9 @@ struct Painter {
     void Restore(const D2D1_MATRIX_3X2_F &m) const { rt->SetTransform(m); }
     void PushClip(const RectF &r) const { rt->PushAxisAlignedClip(r, D2D1_ANTIALIAS_MODE_ALIASED); }
     void PopClip() const { rt->PopAxisAlignedClip(); }
+    void FillEllipse(float x, float y, float rx, float ry, const ColorF &color) const {
+        rt->FillEllipse(D2D1::Ellipse(Point(x, y), rx, ry), Brush(color));
+    }
 
     ID2D1Brush *Brush(const D2D1_COLOR_F &c) const { br->SetColor(c); return br; }
 
@@ -1351,6 +1354,8 @@ struct Surface {
     // subclass's answer and the walk is the same walk -- one arrangement, from the root down, with the
     // walk itself in `ArrangeSubtree`.
     virtual D2D1_RECT_F RootBox() const { return { 0.0f, 0.0f, ClientW(), ClientH() }; }
+    // Client space above the content overlays, for a surface whose root also draws the caption.
+    virtual float PopupTopInset() const { return 0.0f; }
     void ArrangeTree() {
         layoutDirty = false;
         if (!content) return;
@@ -1713,6 +1718,7 @@ public:
     // --- internals --------------------------------------------------------------
     // Where a window's tree starts: under the caption the window draws for itself. See `RootBox`.
     D2D1_RECT_F RootBox() const override { return { 0.0f, kCaptionH, ClientW(), ClientH() }; }
+    float PopupTopInset() const override { return (std::max)(0.0f, kCaptionH - RootBox().top); }
     // A window's half of `Surface::Paint`: the material the surface clears to, what a client is told
     // about the tree, and the caption over it.
     D2D1_COLOR_F Backdrop() const override {
@@ -1973,6 +1979,87 @@ inline void Surface::ReleaseDevice() {
 // `ox, oy` is where the space `w->rect` is measured in sits on the target, which is the accumulated
 // offsets of the widget's ancestors. Everything below is called under that translation, which is what
 // lets a control go on drawing at `rect` regardless of where the subtree it is in has ended up.
+inline bool MovingChild(const Widget &child) {
+    return child.placed && !SameRect(child.drawn, child.rect);
+}
+
+inline RectF ChildPaintBox(const Widget &child) {
+    if (!child.placed) return child.rect;
+    return Rect(child.drawn.left, child.drawn.top, Width(child.rect), Height(child.rect));
+}
+
+inline RectF ChildRevealBox(Widget &host, Widget &child) {
+    auto bounds = ChildPaintBox(child);
+    if (!host.layout || !host.layout->IsEnteringChild(child)) return bounds;
+    const Widget *before = nullptr;
+    bool afterChild = false;
+    for (const auto &entry : host.children) {
+        auto &sibling = *entry;
+        if (&sibling == &child) { afterChild = true; continue; }
+        if (!sibling.visible || sibling.AsLayer() || host.layout->IsEnteringChild(sibling)) continue;
+        if (afterChild) {
+            bounds.bottom = (std::min)(bounds.bottom, ChildPaintBox(sibling).top);
+            break;
+        }
+        before = &sibling;
+    }
+    if (before) bounds.top = (std::max)(bounds.top, ChildPaintBox(*before).bottom);
+    return bounds;
+}
+
+template <typename Visit>
+inline void VisitOccludingSiblings(Widget &host, Widget &child, Visit visit) {
+    if (!host.layout || !host.layout->occludeMovingChildren || child.AsLayer() ||
+        (!MovingChild(child) && !host.layout->IsEnteringChild(child))) return;
+    const bool entering = host.layout->IsEnteringChild(child);
+    bool later = false;
+    for (const auto &entry : host.children) {
+        auto &sibling = *entry;
+        if (&sibling == &child) { later = true; continue; }
+        if (!sibling.visible || sibling.opacity <= 0 || sibling.AsLayer()) continue;
+        if (host.layout->IsEnteringChild(sibling) && !entering) continue;
+        if (later || (entering && !host.layout->IsEnteringChild(sibling)))
+            visit(ChildPaintBox(sibling));
+    }
+}
+
+inline void SubtractChildRect(std::vector<RectF> &regions, const RectF &cover) {
+    for (size_t i = regions.size(); i > 0; --i) {
+        const RectF box = regions[i - 1];
+        const RectF inside = { (std::max)(box.left, cover.left), (std::max)(box.top, cover.top),
+                               (std::min)(box.right, cover.right), (std::min)(box.bottom, cover.bottom) };
+        if (Width(inside) <= 0 || Height(inside) <= 0) continue;
+        regions.erase(regions.begin() + (i - 1));
+        if (box.top < inside.top) regions.push_back({ box.left, box.top, box.right, inside.top });
+        if (inside.bottom < box.bottom) regions.push_back({ box.left, inside.bottom, box.right, box.bottom });
+        if (box.left < inside.left) regions.push_back({ box.left, inside.top, inside.left, inside.bottom });
+        if (inside.right < box.right) regions.push_back({ inside.right, inside.top, box.right, inside.bottom });
+    }
+}
+
+inline ID2D1PathGeometry *ChildRegionMask(const Painter &p, const std::vector<RectF> &regions) {
+    ID2D1Factory *factory = nullptr;
+    p.rt->GetFactory(&factory);
+    ID2D1PathGeometry *path = nullptr;
+    if (!factory) return nullptr;
+    factory->CreatePathGeometry(&path);
+    factory->Release();
+    if (!path) return nullptr;
+    ID2D1GeometrySink *sink = nullptr;
+    if (FAILED(path->Open(&sink))) { path->Release(); return nullptr; }
+    for (const auto &r : regions) {
+        sink->BeginFigure(Point(r.left, r.top), D2D1_FIGURE_BEGIN_FILLED);
+        sink->AddLine(Point(r.right, r.top));
+        sink->AddLine(Point(r.right, r.bottom));
+        sink->AddLine(Point(r.left, r.bottom));
+        sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+    }
+    const auto result = sink->Close();
+    sink->Release();
+    if (FAILED(result)) { path->Release(); return nullptr; }
+    return path;
+}
+
 inline void PaintTree(const Painter &p, Widget *w, float ox, float oy) {
     if (!w->visible) return;
     const D2D1_RECT_F where = w->placed ? w->drawn : w->rect;
@@ -2023,7 +2110,38 @@ inline void PaintTree(const Painter &p, Widget *w, float ox, float oy) {
             p.rt->PushAxisAlignedClip(w->ClipBox(), D2D1_ANTIALIAS_MODE_ALIASED);
     }
     const float cx = ox + where.left, cy = oy + where.top;
-    for (const auto &child : w->children) PaintTree(p, child.get(), cx, cy);
+    for (const auto &child : w->children) {
+        const RectF bounds = ChildRevealBox(*w, *child);
+        if (Width(bounds) <= 0 || Height(bounds) <= 0) {
+            if (w->layout && w->layout->IsEnteringChild(*child)) continue;
+        }
+        std::vector<RectF> regions;
+        bool covered = !SameRect(bounds, ChildPaintBox(*child));
+        if (covered) regions.push_back(bounds);
+        if (child->visible) VisitOccludingSiblings(*w, *child, [&](const RectF &sibling) {
+            if (sibling.right <= bounds.left || sibling.left >= bounds.right ||
+                sibling.bottom <= bounds.top || sibling.top >= bounds.bottom) return;
+            if (!covered) { regions.push_back(bounds); covered = true; }
+            SubtractChildRect(regions, sibling);
+        });
+        if (!covered) { PaintTree(p, child.get(), cx, cy); continue; }
+        if (regions.empty()) continue;
+
+        // The mask clips the whole child subtree, while the parent's background stays visible
+        // underneath the sibling that owns the intersection.
+        p.rt->SetTransform(D2D1::Matrix3x2F::Translation(cx, cy));
+        if (regions.size() == 1) {
+            p.PushClip(regions.front());
+            PaintTree(p, child.get(), cx, cy);
+            p.PopClip();
+        } else if (auto *region = ChildRegionMask(p, regions)) {
+            p.rt->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), region,
+                D2D1_ANTIALIAS_MODE_ALIASED, D2D1::IdentityMatrix()), nullptr);
+            PaintTree(p, child.get(), cx, cy);
+            p.rt->PopLayer();
+            region->Release();
+        } else PaintTree(p, child.get(), cx, cy);
+    }
     if (clips) {
         if (mask) { p.rt->PopLayer(); mask->Release(); }
         else p.rt->PopAxisAlignedClip();
@@ -2400,6 +2518,12 @@ inline Widget *Surface::HitTestIn(Widget *w, float x, float y, bool for_hover) {
         const D2D1_RECT_F where = child->placed ? child->drawn : child->rect;
         if (!child->Covers(x - (where.left - child->rect.left), y - (where.top - child->rect.top)))
             continue;
+        bool covered = w->layout && w->layout->IsEnteringChild(*child) &&
+            !Inside(ChildRevealBox(*w, *child), x, y);
+        VisitOccludingSiblings(*w, *child, [&](const RectF &sibling) {
+            covered = covered || Inside(sibling, x, y);
+        });
+        if (covered) continue;
         // **A container answers for itself where the point is outside its window, and for nothing under
         // it.** What is not shown is not the reader's: a row a container is not showing -- one that is
         // still under the reveal of a panel arriving here -- is not a row a click can choose. A layer is

@@ -8,6 +8,10 @@ library can be: a minor version may break.
 
 ### Added
 
+- Windows text boxes can display borderless selectable text and customize their clear button.
+- Vertical layouts can reveal entering children between retained siblings during glides.
+- Windows Painter exposes the shared ellipse drawing method.
+
 - Public geometry, color, text-format and key-code aliases match the Android branch,
   with `Point`, `Size` and `Rgba` helpers and Painter transform-save/restore and clip methods.
 
@@ -28,6 +32,8 @@ library can be: a minor version may break.
   for refreshing replaced files or retrying failed loads.
 
 ### Fixed
+
+- Drop-down lists stay below the custom title bar when the content root includes it.
 
 - Flyout entrance transitions advance even when their reveal is initially empty.
   Backdrop presses wait for arrival, and closing schedules layer cleanup with animations disabled.

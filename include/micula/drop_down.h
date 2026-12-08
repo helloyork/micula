@@ -704,7 +704,9 @@ inline void DropDown::Press(bool glide) {
     // the control by exactly that much.
     const Widget *root = this;
     while (root->parent) root = root->parent;
-    const float roomTop = FlyoutLayout::kGap + kPad;
+    const auto *surface = this->surface();
+    flyout->topInset = surface ? surface->PopupTopInset() : 0.0f;
+    const float roomTop = flyout->topInset + FlyoutLayout::kGap + kPad;
     const float roomBottom = Height(root->rect) - FlyoutLayout::kGap - kPad;
     const float line = anchor - rowH / 2.0f;             // where the chosen row's own top edge has to be
     float above, below;

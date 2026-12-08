@@ -532,6 +532,31 @@ inline void Layout::Invalidate() {
     if (host_) host_->InvalidateLayout();
 }
 
+inline void Layout::TrackOccludingChildren() {
+    if (!occludeMovingChildren || !host_) return;
+    std::vector<const Widget *> next;
+    for (const auto &child : host_->children) {
+        if (!child->visible || child->AsLayer()) continue;
+        next.push_back(child.get());
+        if (hasOcclusionFrame_ &&
+            std::find(visibleForOcclusion_.begin(), visibleForOcclusion_.end(), child.get()) == visibleForOcclusion_.end()) {
+            enteringForOcclusion_.push_back(child.get());
+            child->placed = false;
+        }
+    }
+    const auto retired = std::remove_if(enteringForOcclusion_.begin(), enteringForOcclusion_.end(), [&](const Widget *row) {
+        return std::find(next.begin(), next.end(), row) == next.end();
+    });
+    enteringForOcclusion_.erase(retired, enteringForOcclusion_.end());
+    visibleForOcclusion_ = std::move(next);
+    hasOcclusionFrame_ = true;
+}
+
+inline bool Layout::IsEnteringChild(const Widget &child) const {
+    return occludeMovingChildren &&
+        std::find(enteringForOcclusion_.begin(), enteringForOcclusion_.end(), &child) != enteringForOcclusion_.end();
+}
+
 inline bool Layout::Glide(float dt) {
     if (!host_) return false;
     bool moving = false;
@@ -561,6 +586,7 @@ inline bool Layout::Glide(float dt) {
         moving = moving || m;
         w->OnGeometryChanged();
     }
+    if (!moving) enteringForOcclusion_.clear();
     return moving;
 }
 
@@ -594,7 +620,10 @@ inline void ArrangeSubtree(Widget *w, const Fonts &fonts) {
         if (!child->visible) continue;
         if (child->AsLayer()) child->rect = child->Cover(room, *w);
     }
-    if (w->layout) w->layout->Glide(0.0f);
+    if (w->layout) {
+        w->layout->TrackOccludingChildren();
+        w->layout->Glide(0.0f);
+    }
     for (const auto &child : w->children)
         if (child->visible) ArrangeSubtree(child.get(), fonts);
 }

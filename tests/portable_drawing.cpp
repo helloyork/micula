@@ -1,4 +1,5 @@
 #include <micula/platform.h>
+#include <micula/custom_layout.h>
 #include <micula/flyout.h>
 #include <micula/view.h>
 #include <type_traits>
@@ -39,5 +40,33 @@ int main(){
     Animations(false);layer=root->Add(new Flyout(Rect(30,30,100,32)));layer->Add(new Panel());
     layer->Close();Check(host.layerCleanupPending,"closing without animation must request cleanup");
     host.DropGoneLayers();Check(root->children.empty()&&!host.layerCleanupPending,"cleanup must clear pending state");
-    std::puts("PASS: public drawing interfaces, reveal scheduling, backdrop gate and layer cleanup");
+    root->SetLayout(new CustomLayout([](auto*, const auto&, const auto&) {}));
+    root->layout->occludeMovingChildren = true;
+    auto *first = root->Add(new Panel());
+    auto *second = root->Add(new Panel());
+    auto *third = root->Add(new Panel());
+    auto *tail = root->Add(new Panel());
+    first->rect = first->drawn = Rect(0, 10, 100, 30);
+    second->rect = second->drawn = Rect(0, 40, 100, 30);
+    third->rect = third->drawn = Rect(0, 70, 100, 30);
+    tail->rect = tail->drawn = Rect(0, 40, 100, 30);
+    first->placed = tail->placed = true;
+    second->visible = third->visible = false;
+    root->layout->TrackOccludingChildren();
+    second->visible = third->visible = true;
+    root->layout->TrackOccludingChildren();
+    tail->rect = Rect(0, 100, 100, 30);
+    tail->drawn = Rect(0, 55, 100, 30);
+    tail->opacity = .5f;
+    Check(MovingChild(*tail) && host.HitTest(10, 60) == tail, "retained row must occlude while it also moves");
+    Check(host.HitTest(10, 45) == second, "the open gap must reveal the entering row");
+    Check(!host.HitTest(10, 90), "entering rows must not appear below the retained row");
+    tail->drawn = tail->rect;
+    Check(host.HitTest(10, 90) == third, "the whole gap must be available at the destination");
+    std::vector<RectF> regions{Rect(0, 0, 100, 100)};
+    SubtractChildRect(regions, Rect(25, 25, 50, 50));
+    float area = 0;
+    for (const auto &part : regions) area += Width(part) * Height(part);
+    Check(regions.size() == 4 && area == 7500, "an interior occluder must leave all four exposed sides");
+    std::puts("PASS: drawing interfaces, layer transitions and sibling occlusion");
 }
