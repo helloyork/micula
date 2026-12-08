@@ -23,11 +23,30 @@ library can be: a minor version may break.
 - Android Kotlin NavigationView pages/footer and retained selection/pane state; the tablet
   demo now follows the original settings example with card-based controls. The host clears
   editing focus and requests IME dismissal when tapping outside a field or changing pages.
+- Windows supports global shortcut registration and serializable key combinations.
+  Shortcut controls display editable or read-only keycaps, with a recording dialog
+  that supports reset, clear, configurable modifier requirements, and conflict warnings.
+
+- Windows menus support right-aligned anchors for toolbar buttons.
+- Windows menus can use a smaller vertical work-area inset for notification area buttons.
+
+- Dropdowns can show optional icons in the collapsed control and its option list.
+
+- Windows form layers can clear focus when the user presses blank space inside the layer.
+
+- Windows ImageView supports width and height decode limits, worker-thread
+  decoding with `DecodeImage`, and UI-thread upload of decoded `ImagePixels`.
+- Windows surfaces provide a bounded image cache and explicit path invalidation
+  for refreshing replaced files or retrying failed loads.
 
 ### Fixed
 
+- Android form layers honor `blurOnBlankPress` when blank panel space is pressed.
+- Android debug icon-font generation declares its asset dependency for both packaging and Lint.
 - Flyout transitions keep the frame loop awake even when the reveal is still empty. Backdrop presses dismiss a layer only after it has fully appeared, and closing a layer schedules its removal.
 - Context menus and their submenus follow the owner window while it moves.
+- Menu rows clear pointer hover over separators, padding, and outside the menu.
+- Desktop-owned menus also clear pointer hover when the owner receives the next pointer move.
 - Windows tooltips can describe disabled controls without making them interactive.
 
 - Disabled toggle switches retain a muted accent when switched on.

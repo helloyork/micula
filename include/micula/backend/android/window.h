@@ -55,6 +55,15 @@ struct Surface {
     Widget *HitTest(float,float);
     Widget *HitTestIn(Widget *,float,float,bool for_hover = false);
     Layer *LeavingLayer();
+    Layer *TopLayer() const {
+        std::function<Layer *(Widget *)> find=[&](Widget *w)->Layer *{
+            if(!w||!w->visible)return nullptr;
+            for(auto it=w->children.rbegin();it!=w->children.rend();++it)
+                if(auto *layer=find(it->get()))return layer;
+            return w->AsLayer();
+        };
+        return find(content.get());
+    }
     Layer *LeavingIn(Widget *);
     void DropGoneLayers();
     void DropGoneIn(Widget *);
@@ -120,6 +129,11 @@ struct Surface {
             if (capture) {
                 for (Widget *at=capture;at;at=at->parent) if (at->Pans()) { pan=at; break; }
                 if (capture->Focusable()) SetFocusTo(capture);
+                else {
+                    auto *top=TopLayer();
+                    if(!top||!top->Holds(capture)||(top->blurOnBlankPress&&top->Holds(focused)))
+                        SetFocusTo(nullptr);
+                }
                 capture->pressed=true;
                 const auto p=Local(capture,x,y); capture->OnPress(p.x,p.y);
             }

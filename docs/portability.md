@@ -36,6 +36,7 @@ Kotlin API 是额外的惯用封装，包含 `MiculaView`、构建 DSL、可修�
 | NavigationView / SideNav | 原实现保留 | Kotlin API、独立滚动页面、页脚、选中与展开状态；0.2 待平板回归 | 未实现 GUI |
 | Dialog 等其他共享头 | 原实现保留 | 可编译，未提供完整 Kotlin API 或交互验收 | 未实现 GUI |
 | Menu / Popup / Tip、桌面窗口、Mica | 原实现保留 | 未移植，聚合头排除 Windows 专属头 | 未实现 |
+| 快捷键录入、KeyCombination、全局热键 | 支持录入与系统注册 | 未移植，直接包含专属头会明确报错 | 未实现 |
 | 图标 | 系统 Segoe 字体 | 默认使用常用图标矢量子集；支持每 View 指定图标字体，本机 debug 示例临时加载 Segoe Fluent Icons | 未实现 |
 | 无障碍 | 原有 UIA | 基础虚拟节点和点击；EditText 使用原生能力，TalkBack 尚未完整验证 | 未实现 |
 

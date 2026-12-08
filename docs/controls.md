@@ -203,6 +203,7 @@ DropDown(std::vector<std::wstring> options, int selected, std::function<void(int
 | Member | Description |
 |---|---|
 | `std::vector<std::wstring> options` | The list. |
+| `std::vector<Icon> optionIcons` | Optional icons indexed by option. A nonempty vector reserves an icon column for every option. |
 | `int selected` | Index of the selected option. |
 | `std::function<void(int)> onChange` | Called with the new index when a different row is clicked, or on Up and Down (which step through the list while it is closed). |
 | `bool open` | Whether the list is showing. Read only. |

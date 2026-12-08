@@ -4,6 +4,7 @@
 #include <vector>
 #include <cstdio>
 #include <cstdlib>
+#include <thread>
 
 using namespace micula;
 static void Check(bool ok,const char *message){if(!ok){std::fprintf(stderr,"FAIL: %s\n",message);std::exit(1);}}
@@ -12,16 +13,19 @@ int main(){
     wchar_t directory[MAX_PATH],name[MAX_PATH];
     Check(GetTempPathW(MAX_PATH,directory)&&GetTempFileNameW(directory,L"mic",0,name),"temporary image path");
     const std::wstring path=name;
-    BITMAPFILEHEADER file={};file.bfType=0x4d42;file.bfOffBits=sizeof(file)+sizeof(BITMAPINFOHEADER);
-    file.bfSize=file.bfOffBits+64*32*4;
-    BITMAPINFOHEADER info={};info.biSize=sizeof(info);info.biWidth=64;info.biHeight=32;
-    info.biPlanes=1;info.biBitCount=32;info.biCompression=BI_RGB;
-    {std::ofstream stream(std::filesystem::path(path),std::ios::binary);
-        const std::vector<unsigned> pixels(64*32,0xffff0000u);
-        stream.write(reinterpret_cast<const char *>(&file),sizeof(file));
-        stream.write(reinterpret_cast<const char *>(&info),sizeof(info));
-        stream.write(reinterpret_cast<const char *>(pixels.data()),pixels.size()*4);
-        Check(bool(stream),"write image fixture");}
+    auto writeImage = [&](int width, int height) {
+        BITMAPFILEHEADER file={};file.bfType=0x4d42;file.bfOffBits=sizeof(file)+sizeof(BITMAPINFOHEADER);
+        file.bfSize=file.bfOffBits+width*height*4;
+        BITMAPINFOHEADER info={};info.biSize=sizeof(info);info.biWidth=width;info.biHeight=height;
+        info.biPlanes=1;info.biBitCount=32;info.biCompression=BI_RGB;
+        {std::ofstream stream(std::filesystem::path(path),std::ios::binary);
+            const std::vector<unsigned> pixels(width*height,0xffff0000u);
+            stream.write(reinterpret_cast<const char *>(&file),sizeof(file));
+            stream.write(reinterpret_cast<const char *>(&info),sizeof(info));
+            stream.write(reinterpret_cast<const char *>(pixels.data()),pixels.size()*4);
+            Check(bool(stream),"write image fixture");}
+    };
+    writeImage(64, 32);
     {
         Surface owner;
         Check(!owner.Image(path,0),"image without a drawing context must not load");
@@ -53,8 +57,46 @@ int main(){
         readback->Unmap();readback->Release();
         image.SetSource(path+L".missing");owner.dc->BeginDraw();image.Paint(painter);
         Check(SUCCEEDED(owner.dc->EndDraw()),"missing image is harmless");
+        owner.SetImageCacheLimit(2);
+        Check(owner.images.size()==2,"trim existing cache");
+        for (UINT width = 1; width <= 8; ++width) {
+            Check(owner.Image(path,width)!=nullptr,"decode under cache limit");
+            Check(!owner.Image(path+std::to_wstring(width),0),"cache failed decode");
+            Check(owner.images.size()==2,"successes and failures share cache limit");
+        }
+
+        writeImage(8, 256);
+        Check(owner.Image(path,8)->GetPixelSize().height==4,"cached old file");
+        owner.InvalidateImage(path);
+        auto *tall=owner.Image(path,8,64);
+        Check(tall&&tall->GetPixelSize().width==2&&tall->GetPixelSize().height==64,
+              "invalidate replaced file and limit tall image by height");
+        const auto missing=path+L".retry";
+        Check(!owner.Image(missing,8,64),"initially missing file");
+        Check(CopyFileW(path.c_str(),missing.c_str(),FALSE),"create previously missing file");
+        owner.InvalidateImage(missing);
+        Check(owner.Image(missing,8,64)!=nullptr,"retry failed decode after invalidation");
+        DeleteFileW(missing.c_str());
+
+        std::shared_ptr<const ImagePixels> pixels;
+        std::thread worker([&] {
+            const HRESULT hr=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
+            Check(SUCCEEDED(hr),"worker COM initialization");
+            pixels=DecodeImage(path,8,64);
+            CoUninitialize();
+        });
+        worker.join();
+        Check(pixels&&pixels->width==2&&pixels->height==64,"worker decode without a surface");
+        image.SetPixels(pixels);
+        Check(owner.Image(pixels)!=nullptr,"upload worker pixels");
         owner.dc->SetTarget(nullptr);target->Release();owner.ReleaseDevice();
         Check(owner.images.empty(),"image resources released");
+        Check(DeleteFileW(path.c_str()),"remove source before device recreation");
+        Check(SUCCEEDED(graphics.d2dDevice->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE,&owner.dc)),
+              "recreate offscreen context");
+        auto *restored=owner.Image(pixels);
+        Check(restored&&restored->GetPixelSize().height==64,"restore from pixels after device release");
+        owner.ReleaseDevice();
     }
     DeleteFileW(path.c_str());CoUninitialize();
     std::puts("PASS: image decoding, per-width cache, aspect-fit pixels, source changes and cleanup");

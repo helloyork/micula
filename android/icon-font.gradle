@@ -24,7 +24,4 @@ def prepareIconFont = tasks.register('prepareMiculaIconFont') {
         }
     }
 }
-android.sourceSets.debug.assets.srcDir(iconAssets)
-tasks.matching { it.name == 'mergeDebugAssets' }.configureEach {
-    dependsOn(prepareIconFont)
-}
+android.sourceSets.debug.assets.srcDir(files(iconAssets).builtBy(prepareIconFont))

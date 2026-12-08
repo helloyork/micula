@@ -7,6 +7,8 @@ Android 移植在 `android` 分支维护；Windows 的稳定发布保留在 `mas
 
 当前要求 Android 8.0 / API 26 及以上，包含 `arm64-v8a` 和 `x86_64`。不包含 32 位 ARM 库。完整范围与 Linux 评估见 [portability.md](../docs/portability.md)。
 
+快捷键录入控件、`KeyCombination` 和全局热键目前仅支持 Windows。Android 聚合头不会包含 `key_combination.h` / `shortcut.h`；直接包含它们会产生明确的编译错误。共享应用请用 `_WIN32` 限定这部分代码，Android 的普通按键事件仍按宿主原有接口分发。
+
 ## 运行平板示例
 
 安装 `demo/build/outputs/apk/debug/demo-debug.apk`。0.7 示例参照原库 `examples/settings`：NavigationView 左侧导航，右侧是常规、计划、文件夹、滚动测试和关于页面，设置项放在卡片/卡片组中。关于页可打开由 C++ 构建的页面和 2000 行彩色日志样例。每页独立滚动，切换页面保留原来的控件树和输入内容。
@@ -225,3 +227,19 @@ adb shell am instrument -w dev.micula.demo.test/dev.micula.demo.CppApplicationIn
 ```
 
 它验证 2000 行样式、中英文/emoji 选区、生命周期和内容替换。AlasViewer 的独立测试进一步检查原 LogView 的裁剪保位、跟随及设置保存。Instrumentation 的成功结果为 `INSTRUMENTATION_CODE: -1`（Activity.RESULT_OK），仍不能替代真实服务和完整设备兼容性验收。
+
+弹层专项回归使用测试专属 C++ 工厂，不进入默认示例或 release AAR：
+
+```powershell
+$layerTests = (Resolve-Path demo/src/androidTest/native).Path
+.\gradlew.bat :demo:assembleDebug :demo:assembleDebugAndroidTest `
+  "-Pmicula.applicationDir=$layerTests" `
+  '-Pmicula.testRunner=dev.micula.demo.LayerInstrumentation'
+adb install -r demo/build/outputs/apk/debug/demo-debug.apk
+adb install -r demo/build/outputs/apk/androidTest/debug/demo-debug-androidTest.apk
+adb shell am instrument -w dev.micula.demo.test/dev.micula.demo.LayerInstrumentation
+```
+
+在 `android` 目录运行上述命令。该测试不强制补帧，检查空揭示区域的动画推进、展开前的背景点击保护、关闭后的移除，并检查 Android 表单层的可选空白点击清焦点。恢复默认构建时省略这两个属性。
+
+2026-12-08 合并验证使用 Android Studio Emulator、API 36 x86_64、1280×720 横屏，三套回归均通过。开关阈值用例在 View 边界精确投递坐标，避免系统输入重采样将 3px 移动外推至阈值之外；普通点击仍经系统输入分发。此次没有重新验证 Android 12 真机或 Windows 实体快捷键。

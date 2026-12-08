@@ -2,6 +2,7 @@ struct Layer : Widget {
     bool modal = true;
     bool lightDismiss = false;
     bool smoke = false;
+    bool blurOnBlankPress = false;
     // Esc closes it: the window offers Esc to the top layer before the page's cancel. A layer that
     // must not be closed this way -- a dialog with a job still running -- says so.
     bool escape = true;
@@ -78,6 +79,9 @@ struct Layer : Widget {
     // Enter, when nothing in the layer holds the focus. The page's `OnDefaultAction()` is what is
     // left after this.
     virtual Widget *DefaultButton() { return nullptr; }
+#ifdef _WIN32
+    virtual bool ShortcutInput(UINT, WPARAM, LPARAM) { return false; }
+#endif
 
     // Esc, offered by the window to the top layer first. True means it was taken.
     bool Escape() {

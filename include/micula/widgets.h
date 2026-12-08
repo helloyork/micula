@@ -54,6 +54,7 @@
 #include "drop_down.h"
 #ifdef _WIN32
 #include "image_view.h"
+#include "shortcut.h"
 #endif
 #include "navigation_view.h"
 #include "progress_bar.h"

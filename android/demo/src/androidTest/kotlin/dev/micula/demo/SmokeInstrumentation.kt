@@ -44,14 +44,21 @@ class SmokeInstrumentation : Instrumentation() {
                 runOnMainSync {val b=node.bounds;check(b.width()>0&&b.height()>0);x=b.left+b.width()*fraction;y=b.centerY()}
                 val origin=IntArray(2);runOnMainSync {view!!.getLocationOnScreen(origin)};x+=origin[0];y+=origin[1]
             }
-            fun event(action: Int,down: Long) {
+            fun event(action: Int,down: Long,precise: Boolean=false) {
                 val ev=MotionEvent.obtain(down,SystemClock.uptimeMillis(),action,x,y,0)
-                sendPointerSync(ev);ev.recycle()
+                if(precise)runOnMainSync {
+                    val origin=IntArray(2);view!!.getLocationOnScreen(origin)
+                    ev.offsetLocation(-origin[0].toFloat(),-origin[1].toFloat())
+                    view!!.dispatchTouchEvent(ev)
+                }else sendPointerSync(ev)
+                ev.recycle()
             }
             position(toggle);var down=SystemClock.uptimeMillis();event(MotionEvent.ACTION_DOWN,down);event(MotionEvent.ACTION_UP,down)
             waitForIdleSync();runOnMainSync {check(toggle.checked&&changes==1)}
             // A touch tap generally includes MOVE packets, even without deliberate
             // dragging. Exercise the knob, rather than the label/empty track.
+            // Deliver exact threshold coordinates at the View boundary: API 36's
+            // input resampling can extrapolate an injected 3px MOVE beyond 4px.
             for(initial in listOf(false,true)) for(travel in listOf(0f,.5f,3f,6f,16f)) {
                 runOnMainSync {toggle.checked=initial}
                 waitForIdleSync();SystemClock.sleep(350)
@@ -62,9 +69,9 @@ class SmokeInstrumentation : Instrumentation() {
                     val b=toggle.bounds;val origin=IntArray(2);view!!.getLocationOnScreen(origin)
                     x=origin[0]+b.right-(if(initial)10f else 30f)*d;y=origin[1]+b.centerY()
                 }
-                down=SystemClock.uptimeMillis();event(MotionEvent.ACTION_DOWN,down)
+                down=SystemClock.uptimeMillis();event(MotionEvent.ACTION_DOWN,down,true)
                 x+=(if(initial)-travel else travel)*d
-                event(MotionEvent.ACTION_MOVE,down);event(MotionEvent.ACTION_UP,down)
+                event(MotionEvent.ACTION_MOVE,down,true);event(MotionEvent.ACTION_UP,down,true)
                 waitForIdleSync()
                 runOnMainSync {
                     val flips=travel<=4f || travel>=12f

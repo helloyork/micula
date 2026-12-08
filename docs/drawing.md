@@ -323,8 +323,28 @@ preview->SetSource(L"another.png");
 ```
 
 The width and height are in DIPs. The image fits inside the arranged rectangle
-at its original aspect ratio. The optional last argument limits the decoded
-width in pixels (zero keeps the original resolution). A missing or unreadable
-file leaves the rectangle empty. Animated files display their first frame.
-Call `SetSource` with a different path to display another image. COM must be
-initialized on the window's thread before images are loaded.
+at its original aspect ratio. The optional fourth and fifth arguments limit
+decoded width and height in pixels. Zero leaves that axis unconstrained.
+A missing or unreadable file leaves the rectangle empty. Animated files display
+their first frame.
+
+Each Windows surface holds up to 128 image entries by default, including failed
+file loads. `SetImageCacheLimit(n)` adjusts the entry limit (minimum one) and
+evicts the least recently used entries first. Use both decode limits to bound
+thumbnail dimensions. `InvalidateImage(path)` drops all cached sizes for that
+exact path. Call it on the UI thread after replacing a file or to retry a failed
+load. A bitmap returned by `Surface::Image` is borrowed until eviction,
+invalidation, or device release.
+
+For a scrolling gallery, create an `ImageView` with an empty path. On a worker
+thread with COM initialized, call `DecodeImage(path, maxWidth, maxHeight)`.
+Post the resulting `shared_ptr<const ImagePixels>` to the UI thread and pass it
+to `view->SetPixels(pixels)`. The application owns scheduling, cancellation,
+and checking that the result still matches the current item and file version.
+Use `SetPixels(nullptr)` to clear a recycled view while its next request runs.
+Applications can also provide their own immutable, tightly packed,
+premultiplied BGRA8 pixels. The first paint can still pay for a Direct2D upload.
+To upload ahead of paint, call `Surface::Image(pixels)` on the UI thread once
+its context exists. The surface cache retains submitted pixels while their
+entries are resident. An ImageView also retains its current pixels so it can
+re-upload them after device recreation without reading the file again.
