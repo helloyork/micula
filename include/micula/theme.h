@@ -33,6 +33,8 @@
 
 #pragma once
 
+#include "platform.h"
+
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif

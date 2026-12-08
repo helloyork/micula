@@ -34,6 +34,18 @@ const float w = measure.MeasureWidth(L"Label", fonts.body);
 
 ### Geometry
 
+`micula/platform.h` exposes `RectF`, `PointF`, `SizeF`, `ColorF`, `TextFormat`
+and `KeyCode`. On Windows these are exact aliases for the corresponding SDK types;
+existing override signatures remain compatible. `Point(x, y)`, `Size(w, h)` and
+`Rgba(r, g, b, a = 1)` construct values; `Rect(x, y, w, h)` remains available
+through `widget.h` and the aggregate headers.
+
+`Painter::Save()` returns the current transform, and `Restore(state)` restores it.
+They do not save clips or brush state. Pair `PushClip(rect)` with `PopClip()`
+separately; clip rectangles use the current transform when pushed. The Windows
+implementation uses an aliased axis-aligned clip, matching the Android branch's
+public drawing interface.
+
 | Function | Description |
 |---|---|
 | `D2D1_RECT_F Rect(float x, float y, float w, float h)` | A rectangle from position and size. |

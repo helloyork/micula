@@ -10,7 +10,7 @@
 // -- and it is also why a callback may add, remove, hide or restyle anything it likes: the tree it
 // is running in is never rearranged under it.
 
-#include <d2d1.h>
+#include "platform.h"
 
 #include <algorithm>
 #include <cmath>

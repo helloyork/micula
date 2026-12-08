@@ -443,6 +443,11 @@ struct Painter {
     const Fonts   *font = nullptr;
     const Palette *pal  = nullptr;
 
+    D2D1::Matrix3x2F Save() const { D2D1::Matrix3x2F m; rt->GetTransform(&m); return m; }
+    void Restore(const D2D1_MATRIX_3X2_F &m) const { rt->SetTransform(m); }
+    void PushClip(const RectF &r) const { rt->PushAxisAlignedClip(r, D2D1_ANTIALIAS_MODE_ALIASED); }
+    void PopClip() const { rt->PopAxisAlignedClip(); }
+
     ID2D1Brush *Brush(const D2D1_COLOR_F &c) const { br->SetColor(c); return br; }
 
     void Fill(const D2D1_RECT_F &r, const D2D1_COLOR_F &c) const {
@@ -775,6 +780,7 @@ struct Layer : Widget {
 
     bool Leaving() const { return leaving; }
     bool HasLeft() const { return leaving && !arrive.Wants(arrive.to); }
+    bool BackdropReady() const { return !leaving && Arrival() >= 1.0f; }
 
     bool Animating() const override { return Widget::Animating() || arrive.Wants(arrive.to); }
     void Tick(float dt) override {
@@ -797,7 +803,7 @@ struct Layer : Widget {
     // a layer *covers* the page, so a click that misses its content lands on the layer itself
     // rather than on a control beside it.
     void OnPress(float x, float y) override {
-        if (!lightDismiss || !onDismiss) return;
+        if (!lightDismiss || !onDismiss || !BackdropReady()) return;
         if (!Inside(Body(), x, y)) Close();
     }
 
@@ -955,6 +961,7 @@ struct Surface {
     // because an arrangement is one walk from the root -- a widget whose parent has not been arranged
     // has no rectangle whose subtree could be arranged on its own.
     bool layoutDirty = true;
+    bool layerCleanupPending = false;
 
     // **How many times this surface's device-tied resources have been thrown away.** A widget that keeps
     // something made from the device -- a bitmap, a colour brush a text layout draws a run with -- has no
@@ -1001,7 +1008,7 @@ struct Surface {
     // all. A surface nobody can see wants none -- which is why an animation in a minimised window
     // costs nothing, and why scrolling a control out of the viewport stops the frames it was using.
     bool WantsFrame() const {
-        return Visible() && (layoutDirty || Animating() || AnimationWanted());
+        return Visible() && (layoutDirty || layerCleanupPending || Animating() || AnimationWanted());
     }
 
     // ---- input ------------------------------------------------------------------------------------
@@ -2464,7 +2471,7 @@ inline void Surface::DismissOthers(Widget *except, float x, float y) {
     }
     for (size_t i = 0; i < stop; i++) {
         Layer *l = layers[i];
-        if (l->Holds(except)) continue;
+        if (l->Holds(except) || !l->BackdropReady()) continue;
         const D2D1_POINT_2F o = OriginOf(l);
         if (Inside(l->Body(), x - o.x, y - o.y)) continue;
         l->Dismiss();
@@ -2516,10 +2523,15 @@ inline void Layer::Close() {
         arrive.Set(0.0f);
         visible = false;
     }
+    if (Surface *w = surface()) {
+        if (HasLeft()) w->layerCleanupPending = true;
+        w->Invalidate();
+    }
     if (onDismiss) onDismiss();
 }
 
 inline void Surface::DropGoneLayers() {
+    layerCleanupPending = false;
     if (content) DropGoneIn(content.get());
 }
 
@@ -2537,6 +2549,7 @@ inline void Surface::DropGoneIn(Widget *w) {
         // time, so that a second layer still fading is not taken with it.
         if (focused && child->Holds(focused)) focused = nullptr;
         if (capture && child->Holds(capture)) capture = nullptr;
+        if (hovered && child->Holds(hovered)) hovered = nullptr;
         // Retired rather than deleted while a message is being dispatched: the page was told inside
         // a callback of its own, and a page that kept a pointer to the layer has a live object to
         // read until that message returns. See Surface::retired.
@@ -3227,7 +3240,7 @@ inline D2D1_POINT_2F Widget::Cursor() const {
     return D2D1::Point2F(w->pointerX - o.x, w->pointerY - o.y);
 }
 
-inline D2D1_RECT_F Widget::VisibleArea() const {
+inline D2D1_RECT_F Widget::VisibleArea(bool includeOwnClip) const {
     Surface *w = surface();
     if (!w || !w->content) return D2D1_RECT_F{ 0, 0, 0, 0 };
     // **Every container above it that is a window onto its children, intersected**, with the page's own
@@ -3244,7 +3257,7 @@ inline D2D1_RECT_F Widget::VisibleArea() const {
     const D2D1_POINT_2F at = w->OriginOf(root);
     D2D1_RECT_F out = { root->rect.left + at.x - mine.x, root->rect.top + at.y - mine.y,
                         root->rect.right + at.x - mine.x, root->rect.bottom + at.y - mine.y };
-    for (const Widget *box = this; box; box = box->parent) {
+    for (const Widget *box = includeOwnClip ? this : parent; box; box = box->parent) {
         if (!box->Clips()) continue;
         // The box is the one the window *shows*, which for a container that is showing only a part of
         // itself is that part -- a control in a panel that is still arriving is told the room it can be
@@ -3264,11 +3277,11 @@ inline D2D1_RECT_F Widget::VisibleArea() const {
     return out;
 }
 
-inline bool Widget::Seen() const {
+inline bool Widget::Seen(bool includeOwnClip) const {
     // Nowhere to be unseen: a tree with no surface runs no frames at all, and a widget that is still
     // being built would otherwise be quiet about its own animation.
     if (!surface()) return true;
-    const D2D1_RECT_F seen = VisibleArea();
+    const D2D1_RECT_F seen = VisibleArea(includeOwnClip);
     const D2D1_RECT_F box = placed ? drawn : rect;
     return (std::max)(box.left, seen.left) < (std::min)(box.right, seen.right) &&
            (std::max)(box.top, seen.top) < (std::min)(box.bottom, seen.bottom);

@@ -8,6 +8,9 @@ library can be: a minor version may break.
 
 ### Added
 
+- Public geometry, color, text-format and key-code aliases match the Android branch,
+  with `Point`, `Size` and `Rgba` helpers and Painter transform-save/restore and clip methods.
+
 - Windows supports global shortcut registration and serializable key combinations.
   Shortcut controls display editable or read-only keycaps, with a recording dialog
   that supports reset, clear, configurable modifier requirements, and conflict warnings.
@@ -25,6 +28,9 @@ library can be: a minor version may break.
   for refreshing replaced files or retrying failed loads.
 
 ### Fixed
+
+- Flyout entrance transitions advance even when their reveal is initially empty.
+  Backdrop presses wait for arrival, and closing schedules layer cleanup with animations disabled.
 
 - Context menus and their submenus follow the owner window while it moves.
 - Menu rows clear pointer hover over separators, padding, and outside the menu.

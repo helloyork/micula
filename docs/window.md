@@ -492,7 +492,7 @@ that make it a layer rather than a control that happens to be raised.
 | Member | Description |
 |---|---|
 | `bool modal` | Default true. The layer takes the input *under* it: its rectangle is the page (see `CoverPage()`), so a click that is not on something the layer itself put there lands on the layer and stops there. |
-| `bool lightDismiss` | Default **false**. A click that misses `Body()`, or the window losing activation, calls `onDismiss`. **A flyout turns this on; a dialog does not** -- Windows draws the same line: `Popup` carries `IsLightDismissEnabled`, and `ContentDialog` has no property of the kind and can only be answered with a button. |
+| `bool lightDismiss` | Default **false**, enabled by flyouts. Once the entrance transition finishes, pressing outside `Body()` dismisses the layer. Window deactivation can dismiss it during the transition. |
 | `bool smoke` | Default false. Dims what is behind it, over black, by `smokeAlpha`. The same black the pane puts on a page it floats over. |
 | `float smokeAlpha` | Default 0.14. The dim's own alpha: a dialog that wants to be the only thing on screen turns it up, a suggestion turns it down. |
 | `bool escape` | Default true. Esc closes it -- the window offers Esc to the layer before the page's `OnCancel()`. A dialog with a job still running says false. |
@@ -501,7 +501,7 @@ that make it a layer rather than a control that happens to be raised.
 | `virtual std::vector<Widget *> FocusRing()` | What Tab walks while the layer is open, in order. Empty leaves the page's own order alone, which is right for a layer that is only a picture. |
 | `virtual Widget *DefaultButton()` | Enter, when nothing in the layer holds the focus. |
 | `D2D1_RECT_F CoverPage() const` | What a layer covers: the page, and not the title bar above it. A page sets its layer's `rect` to this in `Layout()`. |
-| `void Close()` | Asks the layer to go away, and the page's `onDismiss` runs **at once**: what the page keeps is its own state, and a page that has been told can lay itself out and put the focus somewhere sensible while the layer is still on its way out. The layer survives that layout and fades out; the window drops it when the fade is over. Calling it twice does nothing the second time. Ignored -- no fade at all -- with animations off. |
+| `void Close()` | Calls `onDismiss` immediately and schedules the layer for removal after its exit animation. With animations disabled, the layer becomes invisible immediately and is removed on the next frame. Repeated calls have no effect. |
 | `bool Leaving() const` | On its way out. The window takes no clicks while a layer is: what is being dismissed is not a place to be pressed again. |
 | `bool HasLeft() const` | Leaving, and the fade has finished. The window sweeps these away after the frame's tick. |
 | `float Arrival() const` | How far the layer has arrived: 0 as it comes up, 1 at rest, and on its way back down while it leaves. For a subclass that draws a panel of its own and wants it to come in on the same clock. |
