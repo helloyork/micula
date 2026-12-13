@@ -214,6 +214,9 @@ struct Dialog : Layer {
     // take the layer out of the tree on the frame the button was pressed, and the fade would never
     // be seen. The dialog is not deleted here; the window drops the subtree when the fade is over.
     void Pick(int result) {
+        // Close invokes onDismiss synchronously, so claim the result before closing.
+        if (picked) return;
+        picked = true;
         Close();
         if (onResult) onResult(result);
     }
@@ -272,6 +275,7 @@ struct Dialog : Layer {
     int AccessibleType() const override { return UIA_GroupControlTypeId; }
 
 private:
+    bool picked = false;
     bool tookFocus = false;
 };
 

@@ -154,4 +154,8 @@ if(MICULA_BUILD_TESTS)
     add_executable(micula-shortcut-test tests/shortcut.cpp)
     target_link_libraries(micula-shortcut-test PRIVATE micula::micula)
     add_test(NAME micula-shortcut COMMAND micula-shortcut-test)
+
+    add_executable(micula-dialog-test tests/dialog.cpp)
+    target_link_libraries(micula-dialog-test PRIVATE micula::micula)
+    add_test(NAME micula-dialog COMMAND micula-dialog-test)
 endif()
