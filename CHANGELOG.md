@@ -35,6 +35,11 @@ library can be: a minor version may break.
   `PrepareImage` and inspect image load results with `LastImageResult`,
   including the original HRESULT when Direct2D bitmap creation fails.
 
+- Windows title bar buttons can be reordered, hidden, or customized with glyphs
+  and click callbacks. Buttons can show an animated accent highlight for checked
+  state, and the row can animate between standard and compact square buttons.
+  The `micula-caption-demo` example demonstrates both transitions.
+
 ### Fixed
 
 - Drop-down lists stay below the custom title bar when the content root includes it.

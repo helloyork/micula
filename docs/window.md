@@ -32,7 +32,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, wchar_t *, int) {
 
 | Member | Description |
 |---|---|
-| `bool Create(int dipW, int dipH, bool canResize, HICON icon)` | Registers the window class, creates the window centered on its monitor with a client area of `dipW` x `dipH` DIPs, applies the theme, calls `Layout()` and shows it with `showCommand`. `canResize` adds the resize border and the maximize button. `icon` may be null. Returns false if the window could not be created. |
+| `bool Create(int dipW, int dipH, bool canResize, HICON icon)` | Registers the window class, creates the window centered on its monitor with a client area of `dipW` x `dipH` DIPs, applies the theme, and shows it with `showCommand`. `canResize` enables the resize border and the Win32 maximize style. `icon` may be null. Returns false if the window could not be created. |
 | `int Run()` | Runs the message loop until the window is destroyed. Returns the `WM_QUIT` exit code: 0, or the value passed to `PostQuitMessage`. Releases the window's Direct2D resources before returning. |
 | `void Close()` | Asks the window to close, which is what the title bar's close button does -- `WM_CLOSE` is posted, so it runs after the message being handled now. |
 | `int showCommand` | How `Create` shows the window. Default `SW_SHOW`. With `SW_HIDE` the window stays hidden until the program shows it. |
@@ -59,6 +59,55 @@ Occlusion is not part of that. Windows has no query for "another window is over 
 and the approximations of one are wrong for a partly covered window and for a layered one,
 so a window that is merely covered still paints. `Visible()` is the same test the frame loop
 uses, for a page that wants to ask it of itself.
+
+## Title bar buttons
+
+`Window::DefaultCaptionButtons()` returns the standard minimize, maximize/restore, and
+close buttons in left-to-right order. `CaptionButtons()` returns a const reference to the
+current list. Copy either list, edit it, and pass it to `SetCaptionButtons()` on the
+window's UI thread. This works before `Create()` and while the window is open.
+
+Each `CaptionButton` has a `role`, a `visible` flag, a `Glyph icon`, an `onClick`
+callback, and a `checked` flag. Visible entries are packed against the right edge in list order, with no
+space reserved for hidden entries. An empty list leaves the title bar without buttons.
+For standard roles, an empty icon or callback uses that role's standard icon or action.
+A `Custom` entry takes its icon and action from the application.
+
+For a toggle, set `checked` to the application's current state and update the list with
+`SetCaptionButtons()` when that state changes. A checked button has a solid accent fill
+and a contrasting icon. Clicking dispatches the action without changing
+`checked` automatically. The close role always uses the standard close-button styling.
+
+Call `SetCompactCaptionButtons(true)` for 32 x 32 DIP slots across the whole button
+row, including its standard buttons. The default slots are 46 x 32 DIPs.
+`CompactCaptionButtons()` reports the current setting. The size can be changed before
+`Create()` or at run time on the window's UI thread.
+
+In a visible window, the button row decelerates into its new width, and changing
+`checked` in an existing slot fades the accent fill and icon color. The hit targets
+follow the animated width. Both transitions use `motion::kFaster` (83 ms) and follow
+Micula's animation setting.
+
+Build and run the `micula-caption-demo` example to try two adjacent toggle buttons,
+both button widths, and the animation setting.
+
+For example, this hides maximize/restore and inserts an application action immediately
+before close:
+
+```cpp
+auto buttons = micula::Window::DefaultCaptionButtons();
+buttons[1].visible = false;
+buttons.insert(buttons.end() - 1, micula::CaptionButton{
+    micula::CaptionButtonRole::Custom, true, micula::glyph::kSettings,
+    [this] { OpenSettings(); }
+});
+SetCaptionButtons(std::move(buttons));
+```
+
+The button list controls the title bar. The window's resize style and its system
+menu are configured separately. A visible `Maximize` entry keeps the Win32 maximize
+hit target, which Windows 11 uses for the hover Snap Layouts menu. Use the `Custom`
+role for application actions that should have their own hit target.
 
 ## The app
 
@@ -757,7 +806,7 @@ repaint -- so everything a control is holding survives a scroll, and is lost onl
 | `bool Post(Window *w, std::function<void()> fn)` | Runs `fn` on the thread that owns `w`, once the message in hand is finished. Safe to call from any thread; false if the window is already gone. See [Threads](#threads). |
 | `struct PostSlot` | A place for a worker to post from, one call at a time: `slot.Post(w, fn)` drops the call when one is already pending. See [Threads](#threads). |
 | `kCaptionH` | 32. Title bar height in DIPs. |
-| `kCaptionBtnW` | 46. Width of each title bar button in DIPs. |
+| `kCaptionBtnW` | 46. Default width of each title bar button in DIPs. |
 | `kResizeGrip` | 6. Width of the resize border in DIPs. |
 
 ## Threads

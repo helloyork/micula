@@ -84,6 +84,7 @@
 #include <wincodec.h>
 #include <windowsx.h>
 
+#include <algorithm>
 #include <atomic>
 #include <functional>
 #include <map>
@@ -1514,6 +1515,16 @@ struct Surface {
 
 // ---------------------------------------------------------------- Window
 
+enum class CaptionButtonRole { Minimize, Maximize, Close, Custom };
+
+struct CaptionButton {
+    CaptionButtonRole role = CaptionButtonRole::Custom;
+    bool visible = true;
+    Glyph icon;  // Empty uses the role's default icon.
+    std::function<void()> onClick;  // Empty uses the role's default action.
+    bool checked = false;  // Set by the application for a toggle that is on.
+};
+
 struct Window : Surface {
     // False on Windows 11 before 22H2, and on anything that refuses the attribute.
     // The page paints an opaque background instead of letting the material through.
@@ -1563,13 +1574,43 @@ public:
         frameExtra = { (wr.right - wr.left) - cr.right, (wr.bottom - wr.top) - cr.bottom };
     }
 
-    // The caption we draw. `hot` and `down` are 0/1/2 for minimise, maximise, close.
     HICON         appIcon = nullptr;
+    static std::vector<CaptionButton> DefaultCaptionButtons() {
+        return {
+            { CaptionButtonRole::Minimize, true, {}, {} },
+            { CaptionButtonRole::Maximize, true, {}, {} },
+            { CaptionButtonRole::Close, true, {}, {} },
+        };
+    }
+    const std::vector<CaptionButton> &CaptionButtons() const { return *captionButtons; }
+    void SetCaptionButtons(std::vector<CaptionButton> buttons);
+    bool CompactCaptionButtons() const { return compactCaptionButtons; }
+    void SetCompactCaptionButtons(bool compact);
+
+private:
+    std::shared_ptr<const std::vector<CaptionButton>> captionButtons =
+        std::make_shared<const std::vector<CaptionButton>>(DefaultCaptionButtons());
+    struct CaptionButtonMotion {
+        float hover = 0.0f;
+        float checked = 0.0f;
+    };
+    std::vector<CaptionButtonMotion> captionMotion =
+        std::vector<CaptionButtonMotion>(captionButtons->size());
+    bool compactCaptionButtons = false;
+    motion::Track captionWidth{kCaptionBtnW};
     int  captionHot = -1;
     int  captionDown = -1;
-    // The three buttons' hover fades. Windows' own caption tints under the pointer
-    // rather than switching, and the close button is the one people notice.
-    float captionT[3] = { 0.0f, 0.0f, 0.0f };
+    float CaptionButtonsLeft() const;
+    float CaptionButtonWidth() const { return Animations() ? captionWidth.value : captionWidth.to; }
+    static float CaptionChecked(const CaptionButton &button) {
+        return button.visible && button.checked && button.role != CaptionButtonRole::Close ? 1.0f : 0.0f;
+    }
+    void SetCaptionHot(int index);
+    void TrackCaptionHover(int index);
+    void CancelCaptionPress();
+    void ClickCaptionButton(int index);
+
+public:
     bool active = true;
     // What the controls ask: `Surface::Active`. Nothing else in this header answers it, so a window that
     // forgets to say would leave every field in it looking focused.
@@ -1670,17 +1711,28 @@ public:
     friend struct UiaElement;
     int uidNext = 0;
 
-    // The three caption buttons' own fades, on top of everything the surface counts. Distinct from
-    // AnimationWanted(), which is the page's own answer -- the frame loop runs while any of the three
-    // says so, and none of them knows about the others. See `Surface::Animating`.
     bool Animating() const override {
-        for (int i = 0; i < 3; i++)
-            if (captionT[i] != (captionHot == i ? 1.0f : 0.0f)) return true;
+        if (captionWidth.Moving()) return true;
+        for (int i = 0; i < static_cast<int>(captionMotion.size()); i++) {
+            if (captionMotion[i].hover != (captionHot == i ? 1.0f : 0.0f) ||
+                captionMotion[i].checked != CaptionChecked(CaptionButtons()[i])) return true;
+        }
         return Surface::Animating();
     }
     void Tick(float dt) override {
-        for (int i = 0; i < 3; i++)
-            motion::Ramp(&captionT[i], captionHot == i ? 1.0f : 0.0f, dt, motion::kFaster);
+        if (captionWidth.Moving()) {
+            captionWidth.Step(dt, motion::kFaster, motion::Decel);
+            POINT pt;
+            int button = -1;
+            if (GetCursorPos(&pt) && (GetCapture() == hwnd || WindowFromPoint(pt) == hwnd))
+                CaptionHitTest(pt, &button);
+            if (captionDown >= 0) SetCaptionHot(button);
+            else TrackCaptionHover(button);
+        }
+        for (int i = 0; i < static_cast<int>(captionMotion.size()); i++) {
+            motion::Ramp(&captionMotion[i].hover, captionHot == i ? 1.0f : 0.0f, dt, motion::kFaster);
+            motion::Ramp(&captionMotion[i].checked, CaptionChecked(CaptionButtons()[i]), dt, motion::kFaster);
+        }
         Surface::Tick(dt);
     }
 
@@ -1768,7 +1820,7 @@ public:
     }
 #endif
     void EnsureIconBitmap();
-    LRESULT CaptionHitTest(POINT screen) const;
+    LRESULT CaptionHitTest(POINT screen, int *button = nullptr) const;
     // The pointer moved: the widget under it hears about it, and so does any widget whose watched
     // region outside itself contains it (see Widget::ExternalRegion). Returns true when something
     // under the pointer wants a repaint per move.
@@ -2402,15 +2454,94 @@ inline ID2D1Bitmap1 *Surface::CachedImage(ImageKey key) {
     return entry.first->second.bitmap.Get();
 }
 
+inline void Window::SetCaptionButtons(std::vector<CaptionButton> buttons) {
+    const auto &previous = CaptionButtons();
+    const bool sameSlots = std::equal(buttons.begin(), buttons.end(), previous.begin(), previous.end(),
+        [](const CaptionButton &a, const CaptionButton &b) {
+            return a.role == b.role && a.visible == b.visible;
+        });
+    const bool animate = sameSlots && Animations() && Visible();
+    auto fades = sameSlots ? captionMotion : std::vector<CaptionButtonMotion>(buttons.size());
+    if (!animate) {
+        for (size_t i = 0; i < buttons.size(); ++i)
+            fades[i].checked = CaptionChecked(buttons[i]);
+    }
+    auto next = std::make_shared<const std::vector<CaptionButton>>(std::move(buttons));
+    CancelCaptionPress();
+    captionButtons = std::move(next);
+    captionMotion = std::move(fades);
+    if (!sameSlots) captionHot = -1;
+    Invalidate();
+}
+
+inline void Window::SetCompactCaptionButtons(bool compact) {
+    if (compactCaptionButtons == compact) return;
+    CancelCaptionPress();
+    compactCaptionButtons = compact;
+    const float width = compact ? kCaptionH : kCaptionBtnW;
+    if (Animations() && Visible()) captionWidth.To(width);
+    else {
+        captionWidth.Set(width);
+        captionHot = -1;
+    }
+    Invalidate();
+}
+
+inline float Window::CaptionButtonsLeft() const {
+    float left = ClientW();
+    const float width = CaptionButtonWidth();
+    for (const auto &button : CaptionButtons())
+        if (button.visible) left -= width;
+    return left;
+}
+
+inline void Window::SetCaptionHot(int index) {
+    if (captionHot == index) return;
+    captionHot = index;
+    Invalidate();
+}
+
+inline void Window::TrackCaptionHover(int index) {
+    SetCaptionHot(index);
+    if (index >= 0) {
+        TRACKMOUSEEVENT tme = { sizeof(tme), TME_LEAVE | TME_NONCLIENT, hwnd, 0 };
+        TrackMouseEvent(&tme);
+    }
+}
+
+inline void Window::CancelCaptionPress() {
+    if (captionDown < 0) return;
+    captionDown = -1;
+    SetCaptionHot(-1);
+    if (hwnd && GetCapture() == hwnd) ReleaseCapture();
+    Invalidate();
+}
+
+inline void Window::ClickCaptionButton(int index) {
+    // Hold the list alive in case the callback replaces it.
+    const auto buttons = captionButtons;
+    const auto &button = (*buttons)[index];
+    if (button.onClick) {
+        button.onClick();
+        return;
+    }
+    switch (button.role) {
+    case CaptionButtonRole::Minimize: ShowWindow(hwnd, SW_MINIMIZE); break;
+    case CaptionButtonRole::Maximize: ShowWindow(hwnd, IsZoomed(hwnd) ? SW_RESTORE : SW_MAXIMIZE); break;
+    case CaptionButtonRole::Close: Close(); break;
+    case CaptionButtonRole::Custom: break;
+    }
+}
+
 inline void Window::PaintCaption(const Painter &p) {
-    const float w = ClientW();
+    float left = CaptionButtonsLeft();
     const Palette &c = *p.pal;
     // Dimmed when the window is not the active one, which is the one caption cue people
     // read without knowing they are reading it.
     const D2D1_COLOR_F fg = active ? c.textPrimary : c.textDisabled;
 
     EnsureIconBitmap();
-    if (iconBitmap) {
+    if (iconBitmap && left >= 36.0f) {
         // The four-argument overload, which belongs to ID2D1DeviceContext. The
         // five-argument one with the D2D1_OPACITY_MASK_CONTENT enum is
         // ID2D1RenderTarget's, and it is only legal while the antialias mode is
@@ -2435,34 +2566,49 @@ inline void Window::PaintCaption(const Painter &p) {
     }
 
     // Beside the icon when there is one, and at the icon's own inset when there is not.
-    p.Text(Title(), { iconBitmap ? 36.0f : 12.0f, 0, w - kCaptionBtnW * 3 - 8, kCaptionH },
-           p.font->caption, fg);
+    const float titleLeft = iconBitmap ? 36.0f : 12.0f;
+    if (left - 8 > titleLeft)
+        p.Text(Title(), { titleLeft, 0, left - 8, kCaptionH }, p.font->caption, fg);
 
-    // Minimise, maximise/restore, close. Segoe Fluent Icons' own caption glyphs, which
-    // exist at the same code points in Segoe MDL2 Assets -- see theme.h's fallback.
-    const bool zoomed = IsZoomed(hwnd) != 0;
-    const Glyph glyphs[3] = { Glyph(L"\uE921"), Glyph(zoomed ? L"\uE923" : L"\uE922"),
-                              Glyph(L"\uE8BB") };
-    for (int i = 0; i < 3; i++) {
-        const D2D1_RECT_F r = { w - kCaptionBtnW * (3 - i), 0,
-                                w - kCaptionBtnW * (2 - i), kCaptionH };
-        D2D1_COLOR_F glyphColour = fg;
-        const float t = captionT[i];
-        if (t > 0.0f) {
-            // Close goes red and its glyph goes white, which is the one caption button
-            // Windows colours rather than tints. Everything else takes the subtle fill.
-            // Both fade, and the fill carries its own alpha -- so there is nothing to
-            // mix against and no need to know what the caption is drawn over.
-            if (i == 2) {
-                p.Fill(r, Fade(captionDown == i ? Rgb(0xC42B1C, 0.9f) : Rgb(0xC42B1C), t));
-                glyphColour = Mix(fg, Rgb(0xFFFFFF), t);
-            } else {
-                p.Fill(r, Fade(captionDown == i ? c.subtlePressed : c.subtleHover, t));
+    const auto &buttons = CaptionButtons();
+    const float width = CaptionButtonWidth();
+    for (int i = 0; i < static_cast<int>(buttons.size()); i++) {
+        const auto &button = buttons[i];
+        if (!button.visible) continue;
+        const D2D1_RECT_F r = { left, 0, left + width, kCaptionH };
+        left = r.right;
+        Glyph icon = button.icon;
+        if (!icon) {
+            switch (button.role) {
+            case CaptionButtonRole::Minimize: icon = Glyph(L"\uE921"); break;
+            case CaptionButtonRole::Maximize: icon = Glyph(IsZoomed(hwnd) ? L"\uE923" : L"\uE922"); break;
+            case CaptionButtonRole::Close: icon = glyph::kClose; break;
+            case CaptionButtonRole::Custom: break;
             }
         }
-        const float gw = p.MeasureWidth(glyphs[i], p.font->iconSmall);
-        p.Text(glyphs[i], { (r.left + r.right) / 2 - gw / 2, 0, r.right, kCaptionH },
-               p.font->iconSmall, glyphColour);
+        D2D1_COLOR_F glyphColour = fg;
+        const float t = captionMotion[i].hover;
+        const float checked = Animations() ? captionMotion[i].checked : CaptionChecked(button);
+        const bool pressed = captionDown == i && captionHot == i;
+        if (button.role == CaptionButtonRole::Close) {
+            if (t > 0.0f) {
+                p.Fill(r, Fade(pressed ? Rgb(0xC42B1C, 0.9f) : Rgb(0xC42B1C), t));
+                glyphColour = Mix(fg, Rgb(0xFFFFFF), t);
+            }
+        } else if (t > 0.0f && checked < 1.0f) {
+            p.Fill(r, Fade(pressed ? c.subtlePressed : c.subtleHover, t * (1.0f - checked)));
+        }
+        if (checked > 0.0f) {
+            const D2D1_RECT_F background = { r.left + 2, r.top + 3, r.right - 2, r.bottom - 3 };
+            const auto accent = pressed ? c.accentPressed : Mix(c.accent, c.accentHover, t);
+            p.FillRound(background, 5.0f, Fade(accent, checked));
+            glyphColour = Mix(fg, c.accentText, checked);
+        }
+        if (icon) {
+            const float gw = p.MeasureWidth(icon, p.font->iconSmall);
+            p.Text(icon, { (r.left + r.right) / 2 - gw / 2, 0, r.right, kCaptionH },
+                   p.font->iconSmall, glyphColour);
+        }
     }
 }
 
@@ -2474,7 +2620,8 @@ inline void Window::PaintCaption(const Painter &p) {
 // button -- a custom caption that returns HTCLIENT there silently loses a feature
 // people use. `HTCAPTION` is what makes dragging, double-click-to-maximise and the
 // right-click window menu keep working without any of them being reimplemented.
-inline LRESULT Window::CaptionHitTest(POINT screen) const {
+inline LRESULT Window::CaptionHitTest(POINT screen, int *button) const {
+    if (button) *button = -1;
     RECT wr;
     GetWindowRect(hwnd, &wr);
     const float s = dpi / 96.0f;
@@ -2497,10 +2644,28 @@ inline LRESULT Window::CaptionHitTest(POINT screen) const {
         if (l) return HTLEFT;
         if (r) return HTRIGHT;
     }
-    if (y < kCaptionH) {
-        if (x >= w - kCaptionBtnW)     return HTCLOSE;
-        if (x >= w - kCaptionBtnW * 2) return HTMAXBUTTON;
-        if (x >= w - kCaptionBtnW * 3) return HTMINBUTTON;
+    POINT client = screen;
+    ScreenToClient(hwnd, &client);
+    const float cx = client.x / s;
+    const float cy = client.y / s;
+    if (cy >= 0 && cy < kCaptionH && cx >= 0 && cx < ClientW()) {
+        float left = CaptionButtonsLeft();
+        const float width = CaptionButtonWidth();
+        const auto &buttons = CaptionButtons();
+        for (int i = 0; i < static_cast<int>(buttons.size()); i++) {
+            if (!buttons[i].visible) continue;
+            const float right = left + width;
+            if (cx >= left && cx < right) {
+                if (button) *button = i;
+                switch (buttons[i].role) {
+                case CaptionButtonRole::Minimize: return HTMINBUTTON;
+                case CaptionButtonRole::Maximize: return HTMAXBUTTON;
+                case CaptionButtonRole::Close: return HTCLOSE;
+                case CaptionButtonRole::Custom: return HTBORDER;
+                }
+            }
+            left = right;
+        }
         return HTCAPTION;
     }
     return HTCLIENT;
@@ -5638,7 +5803,11 @@ inline LRESULT CALLBACK Window::Proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     // **And what a popup over this window has taken.** Asked before anything below sees the message: what
     // it takes is the menu's, and what it only reads -- an activation, which it reacts to by closing -- is
     // left for this window to go on handling. See `Surface::onInput`.
-    if (self->onInput && self->onInput(m, wp, lp)) return 0;
+    // Capture turns caption moves and releases into client messages. They still belong
+    // to the caption even when a popup filters client input from the owner.
+    const bool captionTracking = self->captionDown >= 0 &&
+                                 (m == WM_MOUSEMOVE || m == WM_LBUTTONUP);
+    if (!captionTracking && self->onInput && self->onInput(m, wp, lp)) return 0;
 
     if ((m >= WM_KEYFIRST && m <= WM_KEYLAST) || m == WM_HOTKEY) {
         if (Layer *layer = self->TopLayer()) {
@@ -5683,45 +5852,63 @@ inline LRESULT CALLBACK Window::Proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         return self->CaptionHitTest(pt);
     }
     case WM_NCMOUSEMOVE: {
-        const int was = self->captionHot;
-        self->captionHot = wp == HTMINBUTTON ? 0 : wp == HTMAXBUTTON ? 1
-                         : wp == HTCLOSE     ? 2 : -1;
-        if (self->captionHot >= 0) {
-            TRACKMOUSEEVENT tme = { sizeof(tme), TME_LEAVE | TME_NONCLIENT, h, 0 };
-            TrackMouseEvent(&tme);
-        }
-        if (was != self->captionHot) self->Invalidate();
+        int button;
+        self->CaptionHitTest({ GET_X_LPARAM(lp), GET_Y_LPARAM(lp) }, &button);
+        self->TrackCaptionHover(button);
         break;   // and on to DefWindowProc, which owns the caption's own behaviour
     }
     case WM_NCMOUSELEAVE:
-        if (self->captionHot != -1) { self->captionHot = -1; self->Invalidate(); }
+        self->SetCaptionHot(-1);
         break;
-    case WM_NCLBUTTONDOWN:
-        // Handled here rather than passed on, for the three buttons only. Left to
-        // DefWindowProc they enter its own modal loop, which paints the pre-Windows-10
-        // caption buttons into a frame that no longer exists.
-        if (wp == HTMINBUTTON || wp == HTMAXBUTTON || wp == HTCLOSE) {
-            self->captionDown = wp == HTMINBUTTON ? 0 : wp == HTMAXBUTTON ? 1 : 2;
-            self->Invalidate();
-            return 0;
-        }
-        break;
-    case WM_NCLBUTTONUP:
+    case WM_NCLBUTTONDBLCLK:
+    case WM_NCLBUTTONDOWN: {
+        int button;
+        self->CaptionHitTest({ GET_X_LPARAM(lp), GET_Y_LPARAM(lp) }, &button);
+        if (button < 0) break;
+        // Track the release even when the pointer leaves the caption or the window.
+        // DefWindowProc's own button loop would draw into the old non-client frame.
+        self->SetCaptionHot(button);
+        self->captionDown = button;
+        SetCapture(h);
+        self->Invalidate();
+        return 0;
+    }
+    case WM_MOUSEMOVE:
         if (self->captionDown >= 0) {
-            const int which = self->captionDown;
+            POINT pt = { GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
+            ClientToScreen(h, &pt);
+            int button;
+            self->CaptionHitTest(pt, &button);
+            self->SetCaptionHot(button);
+            return 0;
+        }
+        self->SetCaptionHot(-1);
+        self->HandMessage(h, m, wp, lp);
+        return 0;
+    case WM_LBUTTONUP:
+    case WM_NCLBUTTONUP: {
+        if (self->captionDown >= 0) {
+            POINT pt = { GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
+            if (m == WM_LBUTTONUP) ClientToScreen(h, &pt);
+            int button;
+            self->CaptionHitTest(pt, &button);
+            const bool clicked = button == self->captionDown;
+            const auto buttons = self->captionButtons;
+            const bool compact = self->compactCaptionButtons;
             self->captionDown = -1;
+            if (GetCapture() == h) ReleaseCapture();
+            if (buttons != self->captionButtons || compact != self->compactCaptionButtons) return 0;
+            self->TrackCaptionHover(button);
             self->Invalidate();
-            const bool same = (wp == HTMINBUTTON && which == 0) ||
-                              (wp == HTMAXBUTTON && which == 1) ||
-                              (wp == HTCLOSE && which == 2);
-            if (same) {
-                if (which == 0) ShowWindow(h, SW_MINIMIZE);
-                else if (which == 1) ShowWindow(h, IsZoomed(h) ? SW_RESTORE : SW_MAXIMIZE);
-                else PostMessageW(h, WM_CLOSE, 0, 0);
-            }
+            if (clicked) self->ClickCaptionButton(button);
+            return 0;
+        }
+        if (m == WM_LBUTTONUP) {
+            self->HandMessage(h, m, wp, lp);
             return 0;
         }
         break;
+    }
     case WM_ACTIVATE:
         self->active = LOWORD(wp) != WA_INACTIVE;
         // **And the caret goes with it.** A window that has just been activated takes its caret back, on
@@ -5741,6 +5928,7 @@ inline LRESULT CALLBACK Window::Proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         // capture, and the button that was down then comes up over whatever took the
         // activation. See WM_CAPTURECHANGED.
         if (!self->active) {
+            self->CancelCaptionPress();
             self->CancelCapture();
             if (self->content) self->DismissIn(self->content.get());
         }
@@ -5826,10 +6014,8 @@ inline LRESULT CALLBACK Window::Proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         // `WM_SETCURSOR` case in `Surface::HandMessage`.
         if (self->HandMessage(h, m, wp, lp)) return 0;
         break;
-    case WM_MOUSEMOVE:
     case WM_MOUSELEAVE:
     case WM_LBUTTONDOWN:
-    case WM_LBUTTONUP:
     // **The right button, for the one thing it does here**, which is a context menu on the release. A
     // right-press on its own is not a gesture -- nothing moves and nothing highlights -- and the release
     // is where Windows opens a menu too. See `Surface::HandMessage`.
@@ -5849,8 +6035,11 @@ inline LRESULT CALLBACK Window::Proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     // **Not the end of a gesture**, whichever surface it arrives at: the system moves a pointer's
     // capture on its own account as soon as one is down, so answering it is what keeps a press alive.
     case WM_POINTERCAPTURECHANGED:
+        self->HandMessage(h, m, wp, lp);
+        return 0;
     case WM_CAPTURECHANGED:
     case WM_CANCELMODE:
+        self->CancelCaptionPress();
         self->HandMessage(h, m, wp, lp);
         return 0;
     case WM_GETMINMAXINFO: {
