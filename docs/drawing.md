@@ -360,3 +360,19 @@ To upload ahead of paint, call `Surface::Image(pixels)` on the UI thread once
 its context exists. The surface cache retains submitted pixels while their
 entries are resident. An ImageView also retains its current pixels so it can
 re-upload them after device recreation without reading the file again.
+
+### Preparing images before paint
+
+`Surface::Image` requires a drawing context. The context is normally created
+lazily on the first paint and remains available between frames until graphics
+resources are released. On the UI thread after `Window::Create`, call
+`PrepareImage(path, maxWidth, maxHeight)` to initialize the context and warm
+the same cache before the first frame. This call decodes and uploads
+synchronously. For large batches, decode on workers and spread UI uploads
+over multiple batches.
+
+Read `LastImageResult()` immediately after a null result to distinguish an
+unavailable context (`E_PENDING`), invalid input (`E_INVALIDARG`), a WIC
+decode miss (reported as `WINCODEC_ERR_BADIMAGE`), or the HRESULT returned by
+Direct2D bitmap creation. Direct2D upload failures leave the cache untouched
+and can be retried without calling `InvalidateImage`.

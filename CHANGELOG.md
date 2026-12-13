@@ -31,6 +31,9 @@ library can be: a minor version may break.
   decoding with `DecodeImage`, and UI-thread upload of decoded `ImagePixels`.
 - Windows surfaces provide a bounded image cache and explicit path invalidation
   for refreshing replaced files or retrying failed loads.
+- Windows surfaces can preload file images before the first paint with
+  `PrepareImage` and inspect image load results with `LastImageResult`,
+  including the original HRESULT when Direct2D bitmap creation fails.
 
 ### Fixed
 

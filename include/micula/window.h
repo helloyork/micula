@@ -941,6 +941,9 @@ struct Surface {
     ID2D1Bitmap1 *Image(const std::wstring &path, UINT maxW);
     ID2D1Bitmap1 *Image(const std::wstring &path, UINT maxW, UINT maxH);
     ID2D1Bitmap1 *Image(const std::shared_ptr<const ImagePixels> &pixels);
+    // UI thread, after Create(). Initializes the drawing context if needed.
+    ID2D1Bitmap1 *PrepareImage(const std::wstring &path, UINT maxW = 0, UINT maxH = 0);
+    HRESULT LastImageResult() const { return lastImageResult; }
     void SetImageCacheLimit(std::size_t entries);
     void InvalidateImage(const std::wstring &path);
 
@@ -953,6 +956,7 @@ struct Surface {
     std::size_t imageCacheLimit = 128;
     std::uint64_t imageCacheClock = 0;
     void TrimImageCache(std::size_t limit);
+    HRESULT lastImageResult = S_OK;
     ID2D1Bitmap1 *CachedImage(ImageKey key);
     ID2D1Bitmap1 *iconBitmap = nullptr;
 
@@ -2339,37 +2343,59 @@ inline ID2D1Bitmap1 *Surface::Image(const std::wstring &path, UINT maxW) {
 }
 
 inline ID2D1Bitmap1 *Surface::Image(const std::wstring &path, UINT maxW, UINT maxH) {
-    return path.empty() ? nullptr : CachedImage({path, maxW, maxH, {}});
+    return CachedImage({path, maxW, maxH, {}});
 }
 
 inline ID2D1Bitmap1 *Surface::Image(const std::shared_ptr<const ImagePixels> &pixels) {
-    return pixels ? CachedImage({{}, 0, 0, pixels}) : nullptr;
+    return CachedImage({{}, 0, 0, pixels});
+}
+
+inline ID2D1Bitmap1 *Surface::PrepareImage(const std::wstring &path, UINT maxW, UINT maxH) {
+    if (!dc) {
+        lastImageResult = E_PENDING;
+        if (!hwnd) return nullptr;
+        if (!CreateDevice()) {
+            ReleaseDevice();
+            lastImageResult = E_FAIL;
+            return nullptr;
+        }
+    }
+    return Image(path, maxW, maxH);
 }
 
 inline ID2D1Bitmap1 *Surface::CachedImage(ImageKey key) {
+    const auto &[path, maxW, maxH, supplied] = key;
+    lastImageResult = E_INVALIDARG;
+    if (path.empty() && !supplied) return nullptr;
+    lastImageResult = E_PENDING;
     if (!dc) return nullptr;
     auto hit = images.find(key);
     if (hit != images.end()) {
         hit->second.lastUsed = ++imageCacheClock;
+        lastImageResult = hit->second.bitmap ? S_OK : WINCODEC_ERR_BADIMAGE;
         return hit->second.bitmap.Get();
     }
 
-    const auto &[path, maxW, maxH, supplied] = key;
     const UINT limit = dc->GetMaximumBitmapSize();
     const auto pixels = supplied ? supplied :
         DecodeImage(path, maxW ? std::min(maxW, limit) : limit,
                           maxH ? std::min(maxH, limit) : limit);
     Microsoft::WRL::ComPtr<ID2D1Bitmap1> bitmap;
-    if (pixels && pixels->width && pixels->height &&
-        pixels->width <= limit && pixels->height <= limit &&
-        pixels->width <= (std::numeric_limits<UINT>::max)() / 4 &&
-        pixels->bytes.size() / (std::uint64_t(pixels->width) * 4) >= pixels->height) {
+    lastImageResult = WINCODEC_ERR_BADIMAGE;
+    if (pixels) {
+        lastImageResult = E_INVALIDARG;
+        if (!pixels->width || !pixels->height ||
+            pixels->width > limit || pixels->height > limit ||
+            pixels->width > (std::numeric_limits<UINT>::max)() / 4 ||
+            pixels->bytes.size() / (std::uint64_t(pixels->width) * 4) < pixels->height)
+            return nullptr;
+
         const auto props = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_NONE,
             D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
             96.0f, 96.0f);
-        if (FAILED(dc->CreateBitmap(D2D1::SizeU(pixels->width, pixels->height),
-                                    pixels->bytes.data(), pixels->width * 4, &props, &bitmap)))
-            return nullptr;
+        lastImageResult = dc->CreateBitmap(D2D1::SizeU(pixels->width, pixels->height),
+                                           pixels->bytes.data(), pixels->width * 4, &props, &bitmap);
+        if (FAILED(lastImageResult)) return nullptr;
     }
     TrimImageCache(imageCacheLimit - 1);
     auto entry = images.emplace(std::move(key), ImageEntry{std::move(bitmap), ++imageCacheClock});
