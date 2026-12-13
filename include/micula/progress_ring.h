@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 
 namespace micula {
 
@@ -19,6 +20,11 @@ enum class RingStyle {
     Subtle,
 };
 
+enum class RingDirection {
+    Clockwise,
+    Counterclockwise,
+};
+
 struct ProgressRing : Widget {
     float value = 0.0f;      // 0..1
     bool  indeterminate = false;
@@ -26,6 +32,9 @@ struct ProgressRing : Widget {
     // The ring is square and it says so: a ring whose width and height differ is an ellipse, and
     // nobody draws one of those on purpose. A page places it by saying how big it is.
     float size = 32.0f;
+    RingDirection direction = RingDirection::Clockwise;
+    // Degrees clockwise from the top. An empty value keeps the mode's original start.
+    std::optional<float> startAngle;
 
     micula::Want Measure(const Room &) const override {
         return micula::Want(Axis::Fixed(size), Axis::Fixed(size));
@@ -114,14 +123,18 @@ struct ProgressRing : Widget {
         const float w = d * kStrokeRatio;
         const D2D1_COLOR_F col = style == RingStyle::Accent ? c.accent : c.textSecondary;
 
-        float start = 0.0f, sweep = 0.0f;
+        const bool clockwise = direction == RingDirection::Clockwise;
+        const float sign = clockwise ? 1.0f : -1.0f;
+        float start = indeterminate ? 0.0f : -90.0f;
+        if (startAngle && std::isfinite(*startAngle))
+            start = std::fmod(*startAngle, 360.0f) - 90.0f;
+        float sweep = 0.0f;
         if (indeterminate) {
-            ArcAt(Cycle() / kCycleS, &start, &sweep);
+            float phaseStart;
+            ArcAt(Cycle() / kCycleS, &phaseStart, &sweep);
+            start += sign * phaseStart;
         } else {
             const float v = std::clamp(value, 0.0f, 1.0f);
-            // From the top, clockwise, as much of the circle as there is progress: the Fluent ring
-            // fills the way a clock does, and an arc that starts anywhere else reads as a decoration.
-            start = -90.0f;
             sweep = 360.0f * v;
 
             // The track, drawn here and not for the indeterminate one: a track is "this much of the
@@ -156,8 +169,9 @@ struct ProgressRing : Widget {
         ID2D1GeometrySink *sink = nullptr;
         if (SUCCEEDED(geo->Open(&sink)) && sink) {
             sink->BeginFigure(point(start), D2D1_FIGURE_BEGIN_HOLLOW);
-            sink->AddArc(D2D1::ArcSegment(point(start + sweep), D2D1::SizeF(r, r), 0.0f,
-                                          D2D1_SWEEP_DIRECTION_CLOCKWISE,
+            sink->AddArc(D2D1::ArcSegment(point(start + sign * sweep), D2D1::SizeF(r, r), 0.0f,
+                                          clockwise ? D2D1_SWEEP_DIRECTION_CLOCKWISE
+                                                    : D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE,
                                           sweep > kHalfDeg ? D2D1_ARC_SIZE_LARGE
                                                            : D2D1_ARC_SIZE_SMALL));
             sink->EndFigure(D2D1_FIGURE_END_OPEN);

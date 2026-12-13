@@ -40,6 +40,9 @@ library can be: a minor version may break.
   state, and the row can animate between standard and compact square buttons.
   The `micula-caption-demo` example demonstrates both transitions.
 
+- Windows `ProgressRing` supports a custom start angle and clockwise or
+  counterclockwise motion in both determinate and indeterminate modes.
+
 ### Fixed
 
 - Drop-down lists stay below the custom title bar when the content root includes it.
