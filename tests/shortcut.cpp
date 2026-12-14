@@ -54,7 +54,13 @@ int main() {
     if (!window.Create(320, 240, true, nullptr)) return 5;
     int calls = 0;
     KeyCombination testKey{MOD_ALT | MOD_CONTROL | MOD_SHIFT, VK_F23};
-    if (!window.RegisterShortcut(42, testKey, [&] { ++calls; })) return 6;
+    if (!window.RegisterShortcut(42, testKey, [&] { ++calls; })) {
+        const DWORD error = GetLastError();
+        std::fprintf(stderr, "RegisterHotKey failed (Win32 error %lu).\n"
+                             "Global shortcut registration is known to fail in sandbox environments.\n",
+                     static_cast<unsigned long>(error));
+        return 6;
+    }
     if (ProbeGlobalShortcut(testKey).empty()) return 13;
     if (window.RegisterShortcut(42, keys, [] {})) return 7;
     SendMessageW(window.hwnd, WM_HOTKEY, 42, MAKELPARAM(testKey.modifiers, testKey.key));
