@@ -9,6 +9,7 @@
 // tree is what moves things, with transforms, and the window is what runs the arrangement.
 
 #include "layout.h"
+#include "local_drag.h"
 #include "theme.h"                  // Fonts, and motion for the glide
 
 #include <uiautomationclient.h>     // the UIA_* control type ids
@@ -79,6 +80,12 @@ struct Widget {
     // it after the message being handled has finished, so a control may remove itself from its own
     // callback -- which is a thing controls do.
     void Remove(Widget *w);
+    // A direct child to draw above its siblings. Layout and navigation keep their tree order.
+    virtual Widget *FrontChild() const { return nullptr; }
+
+    // Call during OnPress to offer an in-process drag for this press.
+    bool ArmDrag(LocalDrag drag);
+    virtual std::optional<LocalDrop> QueryDrop(const LocalDrag &, const DragPosition &) { return {}; }
 
     // What arranges the children of this node. Null, and they keep the rectangles they were given,
     // which is what a page with one control in it wants.
@@ -168,6 +175,8 @@ struct Widget {
     // the same event and cannot stand in for it: it fires only when the release lands back inside
     // the widget, which is exactly what a drag does not do.
     virtual void OnRelease() {}
+    virtual void OnPressCanceled() {}
+    virtual void OnDoubleClick() { OnClick(); }
     // **Where an input method should put what it puts up itself**, in this widget's own space: its
     // candidate list, and, for the ones that still draw a window of their own, that window as well. The
     // composition is drawn by the widget now -- see `OnComposition` -- so this is no longer about the

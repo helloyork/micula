@@ -8,6 +8,12 @@ library can be: a minor version may break.
 
 ### Added
 
+- Windows supports in-window drag and drop with sortable cards, target coordinates and drop feedback.
+  An optional desktop overlay draws previews outside the source window with configurable opacity
+  and per-monitor DPI. Feedback arrows can draw on the desktop independently of preview opacity.
+  The demo includes card ordering, two inventory grids, and toggles for the desktop overlay,
+  translucency, and arrows.
+
 - Windows text boxes can display borderless selectable text and customize their clear button.
 - Vertical layouts can reveal entering children between retained siblings during glides.
   They can retain a small gutter at the reveal edge.

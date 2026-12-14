@@ -50,6 +50,9 @@ struct StackLayout : Layout {
         const float left = box.left + px + (available - width) * 0.5f;
         return { left, box.top + padY, left + width, box.bottom - padY };
     }
+
+protected:
+    virtual Widget *ArrangeChild(std::size_t index) const { return host_->children[index].get(); }
 };
 
 // The children as they asked to be, stacked. A child that asked to fill on the way down contributes
@@ -105,8 +108,8 @@ inline void StackLayout::Arrange(const Room &room, const D2D1_RECT_F &box) {
     const float left = box.left + pad + (available - inner.width) * 0.5f;
     float y = box.top + padY;
     int i = 0;
-    for (auto &child : host_->children) {
-        Widget *w = child.get();
+    for (std::size_t index = 0; index < host_->children.size(); ++index) {
+        Widget *w = ArrangeChild(index);
         if (!w->visible || w->AsLayer()) continue;
         if (gaps && i > 0) y += spec.gap;
         i++;

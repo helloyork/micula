@@ -71,6 +71,7 @@
 #include <d2d1_1.h>
 
 #include "graphics.h"
+#include "overlay.h"
 #include <d3d11.h>
 #include <dxgi1_2.h>
 #include <dcomp.h>
@@ -173,12 +174,13 @@ inline int SystemMetric(int index, UINT dpi) {
 // linked for the same reason the awareness calls above are.
 inline UINT ForPoint(POINT screen) {
     using Fn = HRESULT(WINAPI *)(HMONITOR, int, UINT *, UINT *);
-    if (HMODULE sh = LoadLibraryW(L"shcore.dll"))
-        if (auto get = (Fn)GetProcAddress(sh, "GetDpiForMonitor")) {
-            UINT x = 96, y = 96;   // 0 is MDT_EFFECTIVE_DPI
-            if (SUCCEEDED(get(MonitorFromPoint(screen, MONITOR_DEFAULTTONEAREST), 0, &x, &y)) && x)
-                return x;
-        }
+    static const auto get = []() -> Fn {
+        const auto module = LoadLibraryW(L"shcore.dll");
+        return module ? reinterpret_cast<Fn>(GetProcAddress(module, "GetDpiForMonitor")) : nullptr;
+    }();
+    UINT x = 96, y = 96;   // 0 is MDT_EFFECTIVE_DPI
+    if (get && SUCCEEDED(get(MonitorFromPoint(screen, MONITOR_DEFAULTTONEAREST), 0, &x, &y)) && x)
+        return x;
     // Nothing can say: a machine before 8.1, where per-monitor DPI does not exist and every monitor is
     // the system's.
     HDC dc = GetDC(nullptr);
@@ -1031,6 +1033,36 @@ struct Surface {
     // un-press what the finger pressed, nor drag what the finger is dragging -- and the two are usually
     // both on the machine, with the mouse resting somewhere else on the screen entirely.
     Hand capturing = Hand::Mouse;
+    struct DragSession {
+        LocalDrag source;
+        DragPosition position;
+        std::unique_ptr<Overlay> overlay;
+        std::unique_ptr<Overlay> feedbackOverlay;
+        Widget *target = nullptr;
+        double started{};
+        bool finishing{};
+    };
+    std::shared_ptr<DragSession> localDrag;
+    UINT32 localDragPointer = 0;
+    Widget *lastClickWidget = nullptr;
+    std::uint64_t lastClickUid{};
+    PointF lastClickPoint{};
+    double lastClickTime{};
+    const DragPosition *DragState() const { return localDrag ? &localDrag->position : nullptr; }
+    const LocalDrag *DragSource() const { return localDrag ? &localDrag->source : nullptr; }
+    const Widget *DragTarget() const {
+        return localDrag && localDrag->position.target ? localDrag->target : nullptr;
+    }
+    RectF DrawnBox(const Widget *widget) const;
+    bool UpdateLocalDrag(float x, float y, bool allowStart);
+    std::optional<LocalDrop> ResolveLocalDrop(float x, float y);
+    void EndLocalDrag();
+    void DragRemoving(Widget *subtree);
+    bool DragWidgetAttached(const Widget *widget) const;
+    Widget *LiftedWidget() const;
+    bool PresentDragOverlay(DragSession &session, Widget *lifted, float opacity);
+    bool PresentDragFeedback(DragSession &session);
+
     Widget *capture = nullptr;    // the widget the pointer went down on
     Widget *focused = nullptr;
     // The IME's context for this window while it is put aside: zero when the focus is somewhere that can
@@ -1128,7 +1160,7 @@ struct Surface {
     // The last child that covers the point, depth first -- the reverse of the order it is painted in, so
     // whatever is drawn on top is whatever the click reaches.
     Widget *HitTest(float x, float y);
-    Widget *HitTestIn(Widget *w, float x, float y, bool for_hover = false);
+    Widget *HitTestIn(Widget *w, float x, float y, bool for_hover = false, const Widget *skip = nullptr);
     Widget *HoverTarget(float x, float y) {
         if (capture) return capture;
         return content && !LeavingLayer() ? HitTestIn(content.get(), x, y, true) : nullptr;
@@ -1429,6 +1461,8 @@ struct Surface {
     virtual bool Animating() const {
         // A fling keeps the loop turning on its own account: the recognizer has nothing left to say
         // until somebody asks it again, and the page is still moving until it does.
+        if (localDrag && (localDrag->position.phase == DragPhase::Dragging ||
+            (capturing == Hand::Finger && localDrag->source.touch == TouchDrag::Hold))) return true;
         if (gesture && !finger) return true;
         return content && content->Animating();
     }
@@ -1441,6 +1475,7 @@ struct Surface {
     virtual void OnTick(float /*dt*/) {}
 
     virtual void Tick(float dt) {
+        if (localDrag) UpdateLocalDrag(pointerX, pointerY, capturing == Hand::Finger);
         if (content) content->Tick(dt);
         // **And this is what carries a fling.** The hand is gone, so no message is coming to hand the
         // recognizer a frame -- and it has nothing to say until it is given one. The last frame goes
@@ -2016,6 +2051,10 @@ inline void Surface::ReleaseDevice() {
     // Before anything is released: whatever is holding a device resource has to see the new number and
     // the next frame rebuild what it needs. See the field's own note.
     deviceGen++;
+    if (localDrag) {
+        localDrag->overlay.reset();
+        localDrag->feedbackOverlay.reset();
+    }
     ReleaseSizedResources();
     ReleaseImages();
     if (iconBitmap) { iconBitmap->Release(); iconBitmap = nullptr; }
@@ -2122,8 +2161,8 @@ inline ID2D1PathGeometry *ChildRegionMask(const Painter &p, const std::vector<Re
     return path;
 }
 
-inline void PaintTree(const Painter &p, Widget *w, float ox, float oy) {
-    if (!w->visible) return;
+inline void PaintTree(const Painter &p, Widget *w, float ox, float oy, const Widget *skip = nullptr) {
+    if (!w->visible || w == skip) return;
     const D2D1_RECT_F where = w->placed ? w->drawn : w->rect;
     // A widget that is not where it was arranged is drawn where it is: the difference between the two
     // goes on as a translation for this widget alone.
@@ -2172,7 +2211,9 @@ inline void PaintTree(const Painter &p, Widget *w, float ox, float oy) {
             p.rt->PushAxisAlignedClip(w->ClipBox(), D2D1_ANTIALIAS_MODE_ALIASED);
     }
     const float cx = ox + where.left, cy = oy + where.top;
+    Widget *front = w->FrontChild();
     for (const auto &child : w->children) {
+        if (child.get() == front || child.get() == skip) continue;
         const RectF bounds = ChildRevealBox(*w, *child);
         if (Width(bounds) <= 0 || Height(bounds) <= 0) {
             if (w->layout && w->layout->IsEnteringChild(*child)) continue;
@@ -2186,7 +2227,7 @@ inline void PaintTree(const Painter &p, Widget *w, float ox, float oy) {
             if (!covered) { regions.push_back(bounds); covered = true; }
             SubtractChildRect(regions, sibling);
         });
-        if (!covered) { PaintTree(p, child.get(), cx, cy); continue; }
+        if (!covered) { PaintTree(p, child.get(), cx, cy, skip); continue; }
         if (regions.empty()) continue;
 
         // The mask clips the whole child subtree, while the parent's background stays visible
@@ -2194,22 +2235,113 @@ inline void PaintTree(const Painter &p, Widget *w, float ox, float oy) {
         p.rt->SetTransform(D2D1::Matrix3x2F::Translation(cx, cy));
         if (regions.size() == 1) {
             p.PushClip(regions.front());
-            PaintTree(p, child.get(), cx, cy);
+            PaintTree(p, child.get(), cx, cy, skip);
             p.PopClip();
         } else if (auto *region = ChildRegionMask(p, regions)) {
             p.rt->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), region,
                 D2D1_ANTIALIAS_MODE_ALIASED, D2D1::IdentityMatrix()), nullptr);
-            PaintTree(p, child.get(), cx, cy);
+            PaintTree(p, child.get(), cx, cy, skip);
             p.rt->PopLayer();
             region->Release();
-        } else PaintTree(p, child.get(), cx, cy);
+        } else PaintTree(p, child.get(), cx, cy, skip);
     }
+    if (front) PaintTree(p, front, cx, cy, skip);
     if (clips) {
         if (mask) { p.rt->PopLayer(); mask->Release(); }
         else p.rt->PopAxisAlignedClip();
     }
     if (fading) p.rt->PopLayer();
     p.rt->SetTransform(D2D1::Matrix3x2F::Identity());
+}
+
+namespace detail {
+
+inline RECT DragPreviewPixels(const DragPosition &at, POINT sourceOrigin, float sourceScale, UINT overlayDpi) {
+    const float overlayScale = overlayDpi / 96.0f;
+    const LONG left = sourceOrigin.x + std::lround(at.previewAnchor.x * sourceScale +
+        (at.preview.left - at.previewAnchor.x) * overlayScale);
+    const LONG top = sourceOrigin.y + std::lround(at.previewAnchor.y * sourceScale +
+        (at.preview.top - at.previewAnchor.y) * overlayScale);
+    return {left, top, left + static_cast<LONG>(std::ceil(Width(at.preview) * overlayScale)),
+                       top + static_cast<LONG>(std::ceil(Height(at.preview) * overlayScale))};
+}
+
+inline void PaintDragPreview(const Painter &p, const LocalDrag &source, const DragPosition &at,
+                             Widget *lifted, float offsetX, float offsetY) {
+    if (lifted) {
+        const auto where = lifted->placed ? lifted->drawn : lifted->rect;
+        PaintTree(p, lifted, at.preview.left - where.left + offsetX, at.preview.top - where.top + offsetY);
+    }
+    if (source.paint) {
+        p.rt->SetTransform(D2D1::Matrix3x2F::Translation(offsetX, offsetY));
+        source.paint(p, at);
+        p.rt->SetTransform(D2D1::Matrix3x2F::Identity());
+    }
+}
+
+} // namespace detail
+
+inline bool Surface::PresentDragOverlay(DragSession &session, Widget *lifted, float opacity) {
+    auto &at = session.position;
+    at.desktopPreview.reset();
+    if (!hwnd || !session.source.desktopOverlay || (!lifted && !session.source.paint) || opacity <= 0) {
+        session.overlay.reset();
+        return false;
+    }
+    POINT origin{};
+    if (!ClientToScreen(hwnd, &origin)) {
+        session.overlay.reset();
+        return false;
+    }
+    const float sourceScale = scale();
+    const POINT anchor{origin.x + std::lround(at.previewAnchor.x * sourceScale),
+                       origin.y + std::lround(at.previewAnchor.y * sourceScale)};
+    const UINT overlayDpi = dpiapi::ForPoint(anchor);
+    const auto bounds = detail::DragPreviewPixels(at, origin, sourceScale, overlayDpi);
+    if (!session.overlay) session.overlay = std::make_unique<Overlay>();
+    if (!session.overlay->Present(hwnd, bounds, overlayDpi, opacity, [&](auto &context, auto &overlayBrush) {
+        Painter painter{&context, &overlayBrush, &fonts, &pal};
+        detail::PaintDragPreview(painter, session.source, at, lifted, -at.preview.left, -at.preview.top);
+    })) return false;
+    at.desktopPreview = bounds;
+    return true;
+}
+
+inline bool Surface::PresentDragFeedback(DragSession &session) {
+    const auto &source = session.source;
+    POINT origin{};
+    if (!source.desktopOverlay || !source.feedback || !source.desktopFeedbackBounds ||
+        !hwnd || !ClientToScreen(hwnd, &origin)) {
+        session.feedbackOverlay.reset();
+        return false;
+    }
+    const auto box = source.desktopFeedbackBounds(session.position);
+    if (Width(box) <= 0 || Height(box) <= 0) {
+        session.feedbackOverlay.reset();
+        return true;
+    }
+    const float s = scale();
+    const RECT bounds{origin.x + static_cast<LONG>(std::floor(box.left * s)),
+                      origin.y + static_cast<LONG>(std::floor(box.top * s)),
+                      origin.x + static_cast<LONG>(std::ceil(box.right * s)),
+                      origin.y + static_cast<LONG>(std::ceil(box.bottom * s))};
+    const LONG left = GetSystemMetrics(SM_XVIRTUALSCREEN), top = GetSystemMetrics(SM_YVIRTUALSCREEN);
+    const RECT desktop{left, top, left + GetSystemMetrics(SM_CXVIRTUALSCREEN),
+                                 top + GetSystemMetrics(SM_CYVIRTUALSCREEN)};
+    RECT visible{};
+    if (!IntersectRect(&visible, &bounds, &desktop)) {
+        session.feedbackOverlay.reset();
+        return true;
+    }
+    if (!session.feedbackOverlay) session.feedbackOverlay = std::make_unique<Overlay>();
+    // Keep the arrow in source DIPs across the entire desktop. The preview can resize
+    // independently at the grab point's monitor, and the feedback receives its new screen bounds.
+    return session.feedbackOverlay->Present(hwnd, visible, dpi, 1.0f, [&](auto &context, auto &overlayBrush) {
+        context.SetTransform(D2D1::Matrix3x2F::Translation((origin.x - visible.left) / s,
+                                                            (origin.y - visible.top) / s));
+        const Painter painter{&context, &overlayBrush, &fonts, &pal};
+        source.feedback(painter, session.position);
+    });
 }
 
 // **One paint, and the device is made here if it is not there.** Called from the loop in `App::Run`
@@ -2225,6 +2357,12 @@ inline void Surface::Paint() {
     BeforeDraw();
     Painter p;
     p.rt = dc; p.br = brush; p.font = &fonts; p.pal = &pal;
+    auto *lifted = LiftedWidget();
+    const auto drag = localDrag && localDrag->position.phase == DragPhase::Dragging ? localDrag : nullptr;
+    const float opacity = drag && std::isfinite(drag->source.previewOpacity)
+        ? std::clamp(drag->source.previewOpacity, 0.0f, 1.0f) : 1.0f;
+    const bool onDesktop = drag && PresentDragOverlay(*drag, lifted, opacity);
+    const bool feedbackOnDesktop = drag && PresentDragFeedback(*drag);
 
     dc->BeginDraw();
     // Transparent when the material is there, opaque when it is not. This one call is the difference
@@ -2234,7 +2372,16 @@ inline void Surface::Paint() {
     // What the flat-list passes here used to carry is now where it belongs -- furniture before the
     // page is child order, the page-wide clip is a container's own clip, and the arrival opacity is
     // what a `Layer` is drawn through. See docs/layout.md.
-    PaintTree(p, content.get(), 0.0f, 0.0f);
+    PaintTree(p, content.get(), 0.0f, 0.0f, lifted);
+    if (drag) {
+        if (!onDesktop && opacity > 0) {
+            if (opacity < 1) dc->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), nullptr,
+                D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1::IdentityMatrix(), opacity), nullptr);
+            detail::PaintDragPreview(p, drag->source, drag->position, lifted, 0, 0);
+            if (opacity < 1) dc->PopLayer();
+        }
+        if (!feedbackOnDesktop && drag->source.feedback) drag->source.feedback(p, drag->position);
+    }
     PaintFurniture(p);
     const HRESULT hr = dc->EndDraw();
     if (SUCCEEDED(hr)) {
@@ -2702,13 +2849,13 @@ inline Widget *Surface::HitTest(float x, float y) {
 // the two walks agreeing about it is the whole of what makes a click land on what is under the
 // pointer. Leaving it out is what made every click read as thirty-two DIPs below where it was made:
 // the page's own origin is the caption bar, and nothing was taking it off.
-inline Widget *Surface::HitTestIn(Widget *w, float x, float y, bool for_hover) {
+inline Widget *Surface::HitTestIn(Widget *w, float x, float y, bool for_hover, const Widget *skip) {
     const D2D1_RECT_F self = w->placed ? w->drawn : w->rect;
     x -= self.left;
     y -= self.top;
     for (auto it = w->children.rbegin(); it != w->children.rend(); ++it) {
         Widget *child = it->get();
-        if (!child->visible || (!child->enabled && (!for_hover || child->tips.empty()))) continue;
+        if (child == skip || !child->visible || (!child->enabled && (!for_hover || child->tips.empty()))) continue;
         // The point in the child's arranged space, and then in its own space. A widget on its way
         // somewhere is reached where it *looks*: the same difference between where it was arranged
         // and where it is drawn that painting puts on is taken off here.
@@ -2732,7 +2879,7 @@ inline Widget *Surface::HitTestIn(Widget *w, float x, float y, bool for_hover) {
                     y - (where.top - child->rect.top)))
             return child;
         if (child->enabled)
-            if (Widget *deep = HitTestIn(child, x, y, for_hover)) return deep;
+            if (Widget *deep = HitTestIn(child, x, y, for_hover, skip)) return deep;
         return child;
     }
     return nullptr;
@@ -2869,6 +3016,7 @@ inline void Surface::DropGoneIn(Widget *w) {
         // layer is its children now, so there is nothing to mark and nothing to hunt for. One at a
         // time, so that a second layer still fading is not taken with it.
         if (focused && child->Holds(focused)) focused = nullptr;
+        DragRemoving(child);
         if (capture && child->Holds(capture)) capture = nullptr;
         if (hovered && child->Holds(hovered)) hovered = nullptr;
         // Retired rather than deleted while a message is being dispatched: the page was told inside
@@ -2986,16 +3134,179 @@ inline void Surface::DismissIn(Widget *w) {
 }
 
 // The gesture that was in progress cannot finish: see `Surface::CancelCapture`.
+inline bool Surface::DragWidgetAttached(const Widget *widget) const {
+    // Search by address before reading the widget. A query may have replaced the tree.
+    const auto find = [&](const auto &self, const Widget *node) -> bool {
+        if (!node || !node->visible || !node->enabled) return false;
+        if (node == widget) return true;
+        for (const auto &child : node->children)
+            if (self(self, child.get())) return true;
+        return false;
+    };
+    return widget && find(find, content.get());
+}
+
+inline RectF Surface::DrawnBox(const Widget *widget) const {
+    const auto origin = OriginOf(widget);
+    const auto box = widget->placed ? widget->drawn : widget->rect;
+    return Rect(origin.x + box.left, origin.y + box.top, Width(box), Height(box));
+}
+
+inline bool Widget::ArmDrag(LocalDrag drag) {
+    auto *w = surface();
+    if (!w || w->capture != this || w->localDrag ||
+        (w->capturing == Surface::Hand::Finger && drag.touch == TouchDrag::Disabled)) return false;
+    if (!drag.visual) drag.visual = this;
+    if (!w->DragWidgetAttached(drag.visual)) return false;
+    auto session = std::make_shared<Surface::DragSession>();
+    session->position.press = session->position.pointer = {w->pressX, w->pressY};
+    session->position.origin = session->position.preview = w->DrawnBox(drag.visual);
+    session->position.previewAnchor = session->position.press;
+    session->started = MonotonicSeconds();
+    session->source = std::move(drag);
+    w->localDrag = std::move(session);
+    return true;
+}
+
+inline Widget *Surface::LiftedWidget() const {
+    if (!localDrag || !localDrag->source.lift ||
+        localDrag->position.phase != DragPhase::Dragging) return nullptr;
+    auto *visual = localDrag->source.visual;
+    return DragWidgetAttached(visual) ? visual : nullptr;
+}
+
+inline void Surface::EndLocalDrag() {
+    if (!localDrag) return;
+    localDrag->feedbackOverlay.reset();
+    localDrag->overlay.reset();
+    if (localDrag->position.phase == DragPhase::Dragging) {
+        if (localDrag->source.relayout) layoutDirty = true;
+        lastClickWidget = nullptr;
+        Invalidate();
+    }
+    localDrag.reset();
+    localDragPointer = 0;
+}
+
+inline void Surface::DragRemoving(Widget *subtree) {
+    if (!localDrag || (!subtree->Holds(capture) && !subtree->Holds(localDrag->source.visual) &&
+                       !subtree->Holds(localDrag->target))) return;
+    EndLocalDrag();
+    if (capture) capture->pressed = false;
+    capture = panning = nullptr;
+    if (hwnd && GetCapture() == hwnd) ReleaseCapture();
+}
+
+inline std::optional<LocalDrop> Surface::ResolveLocalDrop(float x, float y) {
+    const auto session = localDrag;
+    auto &position = session->position;
+    const auto &source = session->source;
+    const auto valid = [&] {
+        return localDrag == session && DragWidgetAttached(capture) &&
+            DragWidgetAttached(source.visual) && (!session->target || DragWidgetAttached(session->target));
+    };
+    if (!valid() || (source.valid && !source.valid()) || !valid()) {
+        if (localDrag == session) CancelCapture();
+        return {};
+    }
+    position.pointer = {x, y};
+    const auto &origin = position.origin;
+    float left = origin.left + (source.axis == DragAxis::Vertical ? 0 : x - position.press.x);
+    float top = origin.top + (source.axis == DragAxis::Horizontal ? 0 : y - position.press.y);
+    if (source.bounds) {
+        const auto &bounds = *source.bounds;
+        left = std::clamp(left, bounds.left, (std::max)(bounds.left, bounds.right - Width(origin)));
+        top = std::clamp(top, bounds.top, (std::max)(bounds.top, bounds.bottom - Height(origin)));
+    }
+    position.preview = Rect(left, top, Width(origin), Height(origin));
+    position.previewAnchor = {position.press.x + left - origin.left, position.press.y + top - origin.top};
+    position.target.reset();
+    session->target = nullptr;
+    if (!content || LeavingLayer() || !Inside(DrawnBox(content.get()), x, y)) return {};
+    for (auto *target = HitTestIn(content.get(), x, y, false, LiftedWidget()); target; target = target->parent) {
+        const auto uid = target->uid;
+        session->target = target;
+        auto offer = target->QueryDrop(source, position);
+        if (!valid() || target->uid != uid) {
+            if (localDrag == session) CancelCapture();
+            return {};
+        }
+        if (offer) {
+            if (session->finishing && offer->commit && source.valid && (!source.valid() || !valid())) {
+                if (localDrag == session) CancelCapture();
+                return {};
+            }
+            position.target = DragPosition::Target{offer->id, offer->bounds, offer->anchor, bool(offer->commit)};
+            return offer;
+        }
+    }
+    session->target = nullptr;
+    return {};
+}
+
+inline bool Surface::UpdateLocalDrag(float x, float y, bool allowStart) {
+    const auto session = localDrag;
+    if (!DragWidgetAttached(capture) || !DragWidgetAttached(session->source.visual)) {
+        if (!DragWidgetAttached(capture)) capture = nullptr;
+        CancelCapture();
+        return true;
+    }
+    auto &position = session->position;
+    const auto previousPointer = position.pointer;
+    bool started = false;
+    if (position.phase == DragPhase::Prepared) {
+        position.pointer = {x, y};
+        const float distance = std::hypot(x - position.press.x, y - position.press.y);
+        const bool hold = capturing == Hand::Finger && session->source.touch == TouchDrag::Hold;
+        if (hold && (distance >= kTouchSlop || panning)) {
+            EndLocalDrag();
+            return false;
+        }
+        if (!allowStart || (hold ? MonotonicSeconds() - session->started < session->source.holdSeconds
+                                 : distance < session->source.threshold)) return false;
+        position.phase = DragPhase::Dragging;
+        started = true;
+        capture->pressed = false;
+        panning = nullptr;
+        capture->OnPressCanceled();
+        if (localDrag != session) return true;
+    }
+    const auto previous = position.target;
+    const auto preview = position.preview;
+    ResolveLocalDrop(x, y);
+    if (localDrag == session) {
+        const auto &target = position.target;
+        const bool changed = bool(previous) != bool(target) ||
+            (previous && target && (previous->id != target->id || previous->accepted != target->accepted));
+        const bool previewMoved = !SameRect(preview, position.preview);
+        if (session->source.relayout && (started || changed || previewMoved)) layoutDirty = true;
+        if (started || changed || previewMoved ||
+            previousPointer.x != x || previousPointer.y != y ||
+            (previous && target && (!SameRect(previous->bounds, target->bounds) ||
+             previous->anchor.x != target->anchor.x || previous->anchor.y != target->anchor.y))) Invalidate();
+    }
+    return true;
+}
+
 inline void Surface::CancelCapture() {
     Widget *w = capture;
+    const bool armed = bool(localDrag);
+    const bool drag = armed && localDrag->position.phase == DragPhase::Dragging;
+    if (armed && !DragWidgetAttached(w)) w = nullptr;
+    EndLocalDrag();
+    if (w) lastClickWidget = nullptr;
     finger = 0;
     // The gesture is abandoned rather than finished, so nothing carries on from it: a page left to
     // coast into its own end would be an animation nobody asked for, from a hand that is not there.
     panning = nullptr;
-    if (!w) return;
     capture = nullptr;
+    if (armed && hwnd && GetCapture() == hwnd) ReleaseCapture();
+    if (!w) return;
     w->pressed = false;
-    if (w->enabled) w->OnRelease();
+    if (!drag && w->enabled) {
+        if (armed) w->OnPressCanceled();
+        else w->OnRelease();
+    }
     Invalidate();
 }
 
@@ -3023,6 +3334,7 @@ inline bool Surface::HandMessage(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         PressAt(mx, my, Hand::Mouse);
         return true;
     case WM_LBUTTONUP:
+        if (capturing == Hand::Mouse && localDrag) { pointerX = mx; pointerY = my; }
         ReleaseAt(Hand::Mouse);
         return true;
     case WM_RBUTTONUP: {
@@ -3112,6 +3424,10 @@ inline bool Surface::HandMessage(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         const float x = (float)p.x / s, y = (float)p.y / s;
         const bool contact = (info.pointerFlags & POINTER_FLAG_INCONTACT) != 0;
         const Hand hand = touching ? Hand::Finger : Hand::Pen;
+        if (info.pointerFlags & POINTER_FLAG_CANCELED) {
+            if (localDragPointer == id) CancelCapture();
+            return true;
+        }
         if (m == WM_POINTERDOWN) {
             GestureBegin(id, info);
             if (!touching) {
@@ -3119,19 +3435,24 @@ inline bool Surface::HandMessage(HWND h, UINT m, WPARAM wp, LPARAM lp) {
             } else if (finger == 0) {
                 finger = id;
                 PressAt(x, y, hand);
+            } else if (localDrag) {
+                CancelCapture();
             } else if (capture) {
                 // **A second finger takes the first one's click away**, and leaves the gesture: what
                 // one finger would have been a click on is not what the hand is doing any more, but
                 // the page is still being held by it.
                 capture->pressed = false;
             }
+            if (localDrag && capturing == hand && !localDragPointer) localDragPointer = id;
         } else if (m == WM_POINTERUPDATE) {
             GestureFeed(info);
             if (!touching || finger == id) MoveTo(x, y, hand, contact);
         } else if (!touching) {
+            if (localDragPointer == id) { pointerX = x; pointerY = y; }
             GestureFeed(info);
             ReleaseAt(hand);
         } else if (finger == id) {
+            if (localDragPointer == id) { pointerX = x; pointerY = y; }
             GestureFeed(info);
             finger = 0;
             ReleaseAt(hand);
@@ -3140,14 +3461,11 @@ inline bool Surface::HandMessage(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         }
         return true;
     }
-    // **Not the end of a gesture.** The system moves a pointer's capture on its own account as soon as
-    // one is down, so this arrives at the beginning of every touch -- and treating it as "the capture
-    // is gone" cancels the press that was just made, which is a tap that does nothing and a list that
-    // cannot be dragged. A gesture that really loses the capture this surface holds goes through
-    // `WM_CAPTURECHANGED` like any other, and that is where it ends. Answered rather than handed on,
-    // for the same reason as the three above: a message a window says it handles is a message the
-    // system does not promote.
+    // The system can move pointer capture while setting a touch up. Only cancel an enrolled
+    // drag when the pointer it owns loses capture to another window (or to no window).
     case WM_POINTERCAPTURECHANGED:
+        if (localDrag && localDragPointer == GET_POINTERID_WPARAM(wp) &&
+            reinterpret_cast<HWND>(lp) != h) CancelCapture();
         return true;
     // The capture went away without a button-up: alt-tab, a system modal, another
     // application taking the mouse. Windows revokes it and no WM_LBUTTONUP is ever
@@ -3177,6 +3495,7 @@ inline bool Surface::HandMessage(HWND h, UINT m, WPARAM wp, LPARAM lp) {
 // handlers, and the hand decides only what a hand really decides. See `Hand`, and the two handlers in
 // `Proc`.
 inline void Surface::PressAt(float x, float y, Hand hand) {
+    if (localDrag) return;
     // **A press is an operation on the caret**, whether or not it turns out to move it: it is where the
     // caret goes next, and Windows' own edit control puts the caret back on screen for it. See `WakeCaret`.
     WakeCaret();
@@ -3227,6 +3546,7 @@ inline void Surface::PressAt(float x, float y, Hand hand) {
         // this running, and a press position that disagrees with the hit test by a
         // pixel is a gesture that grabbed the wrong sub-region of its own control. In the
         // widget's own space, which is the space its `rect` is in.
+        if (capture != w) return;
         const D2D1_POINT_2F at = LocalPoint(w, x, y);
         w->OnPress(at.x, at.y);
     } else if (!LeavingLayer()) {
@@ -3234,6 +3554,7 @@ inline void Surface::PressAt(float x, float y, Hand hand) {
         // that is leaving *is* what swallows it: the hit test answers with nothing while one is
         // going, which is what stops the click that dismissed a flyout from also landing on the
         // page it was over. That click is the layer's; this one is the blank page's.
+        lastClickWidget = nullptr;
         SetFocusTo(nullptr);
     }
     Invalidate();
@@ -3267,6 +3588,8 @@ inline bool Surface::MoveTo(float x, float y, Hand hand, bool contact) {
         pointerY = y;
         pointerHand = hand;
     }
+    if (localDrag && hand == capturing && contact && UpdateLocalDrag(x, y, true))
+        return true;
     // **A finger has no hover.** Nothing is "over" a control that a hand is touching, and a control
     // that lit up as the hand went by would be lighting up for nothing, so a touch clears whatever was
     // hovering rather than putting something new there. A mouse always hovers and a pen hovers while it
@@ -3304,7 +3627,8 @@ inline bool Surface::MoveTo(float x, float y, Hand hand, bool contact) {
             // so its own highlight can follow -- a list's rows -- does not, because a list's rows following
             // a finger and the list scrolling under it are the same gesture. Failing both, it is the first
             // thing above that scrolls, found once and kept for the rest of the gesture.
-            if (hand == Hand::Finger && contact && !panning && !down) {
+            if (hand == Hand::Finger && contact && !panning && !down &&
+                !(localDrag && localDrag->source.touch == TouchDrag::Handle)) {
                 if (capture->Pans()) panning = capture;
                 else if (!capture->Dragging()) panning = PanTargetFor(capture);
                 panLastY = y;
@@ -3342,6 +3666,23 @@ inline void Surface::ReleaseAt(Hand hand) {
     Widget *w = capture;
     Widget *pan = panning;
     const float speed = panSpeedY;
+    if (localDrag && localDrag->position.phase == DragPhase::Dragging) {
+        if (localDrag->finishing) return;
+        if (layoutDirty && hwnd) ArrangeTree();
+        if (!localDrag) return;
+        const auto session = localDrag;
+        session->finishing = true;
+        auto drop = ResolveLocalDrop(pointerX, pointerY);
+        if (localDrag != session) return;
+        const bool commit = drop && drop->commit;
+        EndLocalDrag();
+        capture = nullptr;
+        panning = nullptr;
+        if (GetCapture() == hwnd && hwnd) ReleaseCapture();
+        if (commit) drop->commit(session->source, session->position);
+        return;
+    }
+    EndLocalDrag();
     capture = nullptr;
     panning = nullptr;
     ReleaseCapture();
@@ -3363,12 +3704,24 @@ inline void Surface::ReleaseAt(Hand hand) {
         const bool click = gesture ? gestureTap : w->pressed;
         w->pressed = false;
         Invalidate();
+        const auto uid = w->uid;
+        const bool doubleClick = click && hand == Hand::Mouse && lastClickWidget == w &&
+            lastClickUid == uid && (MonotonicSeconds() - lastClickTime) * 1000 <= GetDoubleClickTime() &&
+            std::fabs(pointerX - lastClickPoint.x) * scale() <= GetSystemMetrics(SM_CXDOUBLECLK) * 0.5f &&
+            std::fabs(pointerY - lastClickPoint.y) * scale() <= GetSystemMetrics(SM_CYDOUBLECLK) * 0.5f;
+        lastClickWidget = click && hand == Hand::Mouse && !doubleClick ? w : nullptr;
+        lastClickUid = uid;
+        lastClickTime = MonotonicSeconds();
+        lastClickPoint = {pointerX, pointerY};
         if (w->enabled) w->OnRelease();
         // OnClick last, and after the state is already tidy: a click can replace
         // the entire widget list (that is what "next page" is), and touching `w`
         // after that is a use-after-free. OnRelease goes before it for the same
         // reason -- by the time OnClick has returned, `w` may not exist.
-        if (click && w->enabled) w->OnClick();
+        if (click && DragWidgetAttached(w) && w->uid == uid) {
+            if (doubleClick) w->OnDoubleClick();
+            else w->OnClick();
+        }
     }
 }
 
@@ -3414,7 +3767,9 @@ inline bool Surface::GestureApply() {
     // looking pressed and find out who the movement belongs to. A control dragging its own value keeps
     // it -- a slider -- and anything else offers it to a container above it, once.
     const bool traveling = gestureDx != 0.0f || gestureDy != 0.0f;
-    if (!gestureLooked && capture && (gestureDragging || traveling)) {
+    const bool ownsDrag = localDrag && (capturing != Hand::Finger ||
+        localDrag->position.phase == DragPhase::Dragging || localDrag->source.touch == TouchDrag::Handle);
+    if (!ownsDrag && !gestureLooked && capture && (gestureDragging || traveling)) {
         gestureLooked = true;
         // **The control is asked first, and that is not the same as asking its parent.** The press
         // landed on it, so a control that pans is the one the drag belongs to -- a pane that draws its
@@ -3537,6 +3892,7 @@ inline void Widget::Remove(Widget *child) {
         Surface *w = surface();
         if (w) {
             if (w->focused && child->Holds(w->focused)) w->SetFocusTo(nullptr);
+            w->DragRemoving(child);
             if (w->capture && child->Holds(w->capture)) w->capture = nullptr;
             if (w->hovered && child->Holds(w->hovered)) w->hovered = nullptr;
         }
@@ -4375,6 +4731,7 @@ inline void Surface::WakeCaret() {
 // one thing here that survives -- a window closing is not a reason to take the theme away from the
 // menu that is still open, or from the window that is still running.
 inline void Surface::EndPump() {
+    EndLocalDrag();
     caretTimer.Stop();
     ReleaseDevice();
 }
@@ -6174,6 +6531,11 @@ inline LRESULT CALLBACK Window::Proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         self->PlaceImeAtCaret();
         return DefWindowProcW(h, m, wp, lp);
     case WM_KEYDOWN: {
+        if (wp == VK_ESCAPE && self->localDrag) {
+            self->CancelCapture();
+            if (GetCapture() == h) ReleaseCapture();
+            return 0;
+        }
         // The same question as `WM_CHAR`'s: an arrow pressed against the end of the text is taken and moves
         // nothing, and a caret that restarted for it would be a caret that blinks to the keyboard rather
         // than to what the text did.

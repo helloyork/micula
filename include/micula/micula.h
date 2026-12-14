@@ -28,3 +28,4 @@
 #include "custom_layout.h"
 #include "row_layout.h"
 #include "stack_layout.h"
+#include "sortable_stack.h"
