@@ -1180,7 +1180,8 @@ struct Surface {
     RECT ScreenBox(const Widget *w, const D2D1_RECT_F &local) const;
     D2D1_POINT_2F LocalPoint(const Widget *w, float x, float y) const {
         const D2D1_POINT_2F o = OriginOf(w);
-        return D2D1::Point2F(x - o.x, y - o.y);
+        const PointF offset = w && w->parent ? w->parent->ChildVisualOffset(*w) : PointF{};
+        return D2D1::Point2F(x - o.x - offset.x, y - o.y - offset.y);
     }
 
     // ---- the pointer, and what it does ------------------------------------------------------------
@@ -1840,7 +1841,7 @@ public:
     void PaintGuides(const Painter &p, Widget *w, float ox, float oy) {
         if (!w->visible) return;
         p.rt->SetTransform(D2D1::Matrix3x2F::Translation(ox, oy));
-        const D2D1_RECT_F where = w->placed ? w->drawn : w->rect;
+        const D2D1_RECT_F where = w->VisualBounds();
         p.StrokeRound(where, 0.0f, Rgb(0xFF3B30, 0.85f));
         if (w->placed && !SameRect(w->drawn, w->rect))
             p.StrokeRound(w->rect, 0.0f, Rgb(0xBF5AF2, 0.85f));
@@ -2079,8 +2080,8 @@ inline bool MovingChild(const Widget &child) {
 }
 
 inline RectF ChildPaintBox(const Widget &child) {
-    if (!child.placed) return child.rect;
-    return Rect(child.drawn.left, child.drawn.top, Width(child.rect), Height(child.rect));
+    const auto box = child.VisualBounds();
+    return Rect(box.left, box.top, Width(child.rect), Height(child.rect));
 }
 
 inline RectF ChildRevealBox(Widget &host, Widget &child) {
@@ -2161,9 +2162,10 @@ inline ID2D1PathGeometry *ChildRegionMask(const Painter &p, const std::vector<Re
     return path;
 }
 
-inline void PaintTree(const Painter &p, Widget *w, float ox, float oy, const Widget *skip = nullptr) {
-    if (!w->visible || w == skip) return;
-    const D2D1_RECT_F where = w->placed ? w->drawn : w->rect;
+inline void PaintTree(const Painter &p, Widget *w, float ox, float oy, const Widget *skip = nullptr,
+                      bool paintHiddenRoot = false, float rootOpacity = 1.0f) {
+    if ((!w->visible && !paintHiddenRoot) || w == skip) return;
+    const D2D1_RECT_F where = w->VisualBounds();
     // A widget that is not where it was arranged is drawn where it is: the difference between the two
     // goes on as a translation for this widget alone.
     const float mx = where.left - w->rect.left, my = where.top - w->rect.top;
@@ -2175,7 +2177,7 @@ inline void PaintTree(const Painter &p, Widget *w, float ox, float oy, const Wid
     // `NavigationView::transition`. Nothing is pushed at 1, which is every widget for all but a few
     // frames.
     Layer *layer = w->AsLayer();
-    const float op = w->opacity * (layer ? layer->Arrival() : 1.0f);
+    const float op = rootOpacity * w->PaintOpacity() * (layer ? layer->Arrival() : 1.0f);
     const bool fading = op < 1.0f;
     if (fading) {
         p.rt->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), nullptr,
@@ -2269,7 +2271,7 @@ inline RECT DragPreviewPixels(const DragPosition &at, POINT sourceOrigin, float 
 inline void PaintDragPreview(const Painter &p, const LocalDrag &source, const DragPosition &at,
                              Widget *lifted, float offsetX, float offsetY) {
     if (lifted) {
-        const auto where = lifted->placed ? lifted->drawn : lifted->rect;
+        const auto where = lifted->VisualBounds();
         PaintTree(p, lifted, at.preview.left - where.left + offsetX, at.preview.top - where.top + offsetY);
     }
     if (source.paint) {
@@ -2821,7 +2823,7 @@ inline LRESULT Window::CaptionHitTest(POINT screen, int *button) const {
 inline Layer *Surface::LeavingLayer() { return LeavingIn(content.get()); }
 
 inline Layer *Surface::LeavingIn(Widget *w) {
-    if (!w) return nullptr;
+    if (!w || !w->visible) return nullptr;
     if (Layer *l = w->AsLayer()) {
         if (l->Leaving()) return l;
     }
@@ -2850,7 +2852,7 @@ inline Widget *Surface::HitTest(float x, float y) {
 // pointer. Leaving it out is what made every click read as thirty-two DIPs below where it was made:
 // the page's own origin is the caption bar, and nothing was taking it off.
 inline Widget *Surface::HitTestIn(Widget *w, float x, float y, bool for_hover, const Widget *skip) {
-    const D2D1_RECT_F self = w->placed ? w->drawn : w->rect;
+    const D2D1_RECT_F self = w->VisualBounds();
     x -= self.left;
     y -= self.top;
     for (auto it = w->children.rbegin(); it != w->children.rend(); ++it) {
@@ -2859,7 +2861,7 @@ inline Widget *Surface::HitTestIn(Widget *w, float x, float y, bool for_hover, c
         // The point in the child's arranged space, and then in its own space. A widget on its way
         // somewhere is reached where it *looks*: the same difference between where it was arranged
         // and where it is drawn that painting puts on is taken off here.
-        const D2D1_RECT_F where = child->placed ? child->drawn : child->rect;
+        const D2D1_RECT_F where = child->VisualBounds();
         if (!child->Covers(x - (where.left - child->rect.left), y - (where.top - child->rect.top)))
             continue;
         bool covered = w->layout && w->layout->IsEnteringChild(*child) &&
@@ -2891,7 +2893,7 @@ inline Widget *Surface::HitTestIn(Widget *w, float x, float y, bool for_hover, c
 inline D2D1_POINT_2F Surface::OriginOf(const Widget *w) const {
     float x = 0.0f, y = 0.0f;
     for (const Widget *at = w ? w->parent : nullptr; at; at = at->parent) {
-        const D2D1_RECT_F r = at->placed ? at->drawn : at->rect;
+        const D2D1_RECT_F r = at->VisualBounds();
         x += r.left;
         y += r.top;
     }
@@ -2905,7 +2907,7 @@ inline RECT Surface::ScreenBox(const Widget *w) const {
 inline RECT Surface::ScreenBox(const Widget *w, const D2D1_RECT_F &local) const {
     RECT r = {};
     if (!w || !hwnd) return r;
-    const D2D1_RECT_F b = w->placed ? w->drawn : w->rect;
+    const D2D1_RECT_F b = w->VisualBounds();
     const D2D1_POINT_2F o = OriginOf(w);
     POINT origin = { 0, 0 };
     ClientToScreen(hwnd, &origin);
@@ -3098,14 +3100,14 @@ inline bool Surface::HoverTo(Widget *over) {
 // over it. `x, y` are in the space `w`'s rect is measured in; the point goes into `w`'s own space
 // here, once, and the children are then handed points in theirs.
 inline bool Surface::SendMove(Widget *w, float x, float y, Widget *over) {
-    const D2D1_RECT_F self = w->placed ? w->drawn : w->rect;
+    const D2D1_RECT_F self = w->VisualBounds();
     x -= self.left;
     y -= self.top;
     bool tracks = false;
     for (const auto &child : w->children) {
         Widget *c = child.get();
         if (!c->visible || !c->enabled) continue;
-        const D2D1_RECT_F where = c->placed ? c->drawn : c->rect;
+        const D2D1_RECT_F where = c->VisualBounds();
         const float px = x - (where.left - c->rect.left);
         const float py = y - (where.top - c->rect.top);
         // The same walk the hit test makes, and it has to be: a container that is not showing the point
@@ -3148,7 +3150,7 @@ inline bool Surface::DragWidgetAttached(const Widget *widget) const {
 
 inline RectF Surface::DrawnBox(const Widget *widget) const {
     const auto origin = OriginOf(widget);
-    const auto box = widget->placed ? widget->drawn : widget->rect;
+    const auto box = widget->VisualBounds();
     return Rect(origin.x + box.left, origin.y + box.top, Width(box), Height(box));
 }
 
@@ -3913,8 +3915,7 @@ inline D2D1_POINT_2F Widget::Cursor() const {
     Surface *w = surface();
     if (!w) return D2D1::Point2F(0.0f, 0.0f);
     // The surface's own memory of the pointer rather than the cursor's position: see `Surface::pointerX`.
-    const D2D1_POINT_2F o = w->OriginOf(this);
-    return D2D1::Point2F(w->pointerX - o.x, w->pointerY - o.y);
+    return w->LocalPoint(this, w->pointerX, w->pointerY);
 }
 
 inline D2D1_RECT_F Widget::VisibleArea(bool includeOwnClip) const {
@@ -3942,7 +3943,7 @@ inline D2D1_RECT_F Widget::VisibleArea(bool includeOwnClip) const {
         const D2D1_POINT_2F there = w->OriginOf(box);
         const D2D1_RECT_F r = box->ClipBox();
         // ClipBox is in arranged space; PaintTree applies the widget's own glide translation too.
-        const auto &shown = box->placed ? box->drawn : box->rect;
+        const auto shown = box->VisualBounds();
         const float dx = there.x - mine.x + shown.left - box->rect.left;
         const float dy = there.y - mine.y + shown.top - box->rect.top;
         const D2D1_RECT_F in = { r.left + dx, r.top + dy, r.right + dx, r.bottom + dy };
@@ -3959,7 +3960,7 @@ inline bool Widget::Seen(bool includeOwnClip) const {
     // being built would otherwise be quiet about its own animation.
     if (!surface()) return true;
     const D2D1_RECT_F seen = VisibleArea(includeOwnClip);
-    const D2D1_RECT_F box = placed ? drawn : rect;
+    const D2D1_RECT_F box = VisualBounds();
     return (std::max)(box.left, seen.left) < (std::min)(box.right, seen.right) &&
            (std::max)(box.top, seen.top) < (std::min)(box.bottom, seen.bottom);
 }
@@ -3967,6 +3968,19 @@ inline bool Widget::Seen(bool includeOwnClip) const {
 inline bool Widget::ShowFocusRing() const {
     Surface *w = surface();
     return focus && w && w->showFocusRing;
+}
+
+inline RectF Widget::FocusRingBox(const RectF &bounds, float outsetX, float outsetY) const {
+    const RectF outer = { bounds.left - outsetX, bounds.top - outsetY,
+                          bounds.right + outsetX, bounds.bottom + outsetY };
+    if (!surface()) return outer;
+    const RectF clip = VisibleArea(false);
+    const RectF shown = VisualBounds();
+    const float dx = shown.left - rect.left;
+    const float dy = shown.top - rect.top;
+    return outer.left + dx >= clip.left && outer.top + dy >= clip.top &&
+           outer.right + dx <= clip.right && outer.bottom + dy <= clip.bottom
+        ? outer : bounds;
 }
 
 inline void Surface::SetFocusTo(Widget *w) {
@@ -5818,7 +5832,7 @@ private:
     // comes back empty, which is what `IsOffscreen` is, and what keeps a client from drawing a
     // highlight around a row nobody can see. `VisibleArea` answers with all of them together.
     D2D1_RECT_F VisibleBox(const Widget &w) const {
-        return Cut(win->OriginOf(&w), w.VisibleArea(), w.placed ? w.drawn : w.rect);
+        return Cut(win->OriginOf(&w), w.VisibleArea(), w.VisualBounds());
     }
     // The same for a box inside the widget -- an item's row -- which is written in the space the
     // widget's `rect` is in, and is a whole item only for as long as the container shows all of it.

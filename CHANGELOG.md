@@ -8,6 +8,10 @@ library can be: a minor version may break.
 
 ### Added
 
+- `PageHost` keeps pages in a shared viewport and switches between them using `PageTransition`.
+  Slides support horizontal, vertical, and custom directions. `NavigationView` can slide
+  along the sidebar's row order, and the `micula-nav` example offers a Slide option.
+
 - Windows supports in-window drag and drop with sortable cards, target coordinates and drop feedback.
   An optional desktop overlay draws previews outside the source window with configurable opacity
   and per-monitor DPI. Feedback arrows can draw on the desktop independently of preview opacity.
@@ -50,6 +54,9 @@ library can be: a minor version may break.
   counterclockwise motion in both determinate and indeterminate modes.
 
 ### Fixed
+
+- Keyboard focus rings move inside the control when viewport clipping would cut their outer
+  stroke, including list rows flush with the viewport edge.
 
 - Drop-down lists stay below the custom title bar when the content root includes it.
 

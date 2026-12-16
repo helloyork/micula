@@ -1,6 +1,8 @@
 #include <micula/platform.h>
 #include <micula/custom_layout.h>
 #include <micula/flyout.h>
+#include <micula/button.h>
+#include <micula/scroll_view.h>
 #include <micula/view.h>
 #include <type_traits>
 #include <cstdio>
@@ -70,5 +72,24 @@ int main(){
     float area = 0;
     for (const auto &part : regions) area += Width(part) * Height(part);
     Check(regions.size() == 4 && area == 7500, "an interior occluder must leave all four exposed sides");
+
+    Surface listWindow;
+    listWindow.content = std::make_unique<View>();
+    auto *listRoot = listWindow.content.get();
+    listRoot->host = &listWindow;
+    listRoot->rect = Rect(0, 0, 300, 200);
+    auto *list = listRoot->Add(new ScrollView());
+    list->rect = Rect(20, 30, 260, 120);
+    auto *rows = static_cast<StackLayout *>(list->content->layout.get());
+    rows->padX = 7;
+    rows->padY = 0;
+    auto *firstRow = list->Add(new Button(L"First", ButtonStyle::Subtle, {}));
+    auto *secondRow = list->Add(new Button(L"Second", ButtonStyle::Subtle, {}));
+    ArrangeSubtree(listRoot, listWindow.fonts);
+    Check(SameRect(firstRow->FocusRingBox(firstRow->rect), firstRow->rect),
+          "focus ring at the top of a viewport must fit inside the first row");
+    const auto secondRing = secondRow->FocusRingBox(secondRow->rect);
+    Check(secondRing.top == secondRow->rect.top - 2 && secondRing.bottom == secondRow->rect.bottom + 2,
+          "focus ring should extend outside a row when the viewport has room");
     std::puts("PASS: drawing interfaces, layer transitions and sibling occlusion");
 }

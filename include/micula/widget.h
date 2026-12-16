@@ -105,6 +105,7 @@ struct Widget {
     // `NavigationView::transition` -- and a widget at 1, which is every widget for all but a few
     // frames, costs nothing.
     float opacity = 1.0f;
+    virtual float PaintOpacity() const { return opacity; }
     bool enabled = true;
     bool hover = false;
     bool pressed = false;
@@ -117,9 +118,18 @@ struct Widget {
 
     // ---- where it is -------------------------------------------------------------------------
     D2D1_RECT_F rect = {};      // what the parent's layout arranged, in the parent's space
-    D2D1_RECT_F drawn = {};     // where it is drawn and hit-tested: `rect`, gliding toward it
+    D2D1_RECT_F drawn = {};     // the layout box gliding toward `rect`
     bool placed = false;        // false until the first arrangement, and the first one never glides
     Space space = Space::Parent;
+
+    // A container may translate a child for presentation without changing its layout glide.
+    virtual PointF ChildVisualOffset(const Widget &) const { return {}; }
+    RectF VisualBounds() const {
+        const auto &box = placed ? drawn : rect;
+        const PointF offset = parent ? parent->ChildVisualOffset(*this) : PointF{};
+        return { box.left + offset.x, box.top + offset.y,
+                 box.right + offset.x, box.bottom + offset.y };
+    }
 
     // ---- what it wants -----------------------------------------------------------------------
     // A container answers with what its layout measured; a control answers from its own content; one
@@ -269,6 +279,8 @@ struct Widget {
     // Whether to draw the ring around `rect`. The window's decision and not the control's -- Windows
     // only shows one once the keyboard has been used -- and a control in no window shows none.
     bool ShowFocusRing() const;
+    // Use an inset ring when there is no room for the requested outer stroke.
+    RectF FocusRingBox(const RectF &bounds, float outsetX = 2.0f, float outsetY = 2.0f) const;
     // The layer this widget is, when it is one. Asked by the window, which routes Esc, Enter and the
     // Tab ring through the top layer before the page sees them.
     virtual Layer *AsLayer() { return nullptr; }

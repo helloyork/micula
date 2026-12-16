@@ -115,9 +115,14 @@ struct Button : Widget {
             // whatever the button is filled with. One stroke in a single colour
             // disappears against the accent button, which is the button people tab
             // to first.
-            const D2D1_RECT_F o = { rect.left - 2, rect.top - 2, rect.right + 2, rect.bottom + 2 };
-            p.StrokeRound(o, metric::kRadiusControl + 2, c.textPrimary, 2.0f);
-            p.StrokeRound(rect, metric::kRadiusControl, c.windowBg, 1.0f);
+            const RectF outer = FocusRingBox(rect);
+            const float radius = metric::kRadiusControl + rect.left - outer.left;
+            p.StrokeRound(outer, radius, c.textPrimary, 2.0f);
+            if (Width(outer) > 4.0f && Height(outer) > 4.0f) {
+                const RectF inner = { outer.left + 2, outer.top + 2,
+                                      outer.right - 2, outer.bottom - 2 };
+                p.StrokeRound(inner, radius - 2, c.windowBg, 1.0f);
+            }
         }
 
         D2D1_RECT_F text = box;

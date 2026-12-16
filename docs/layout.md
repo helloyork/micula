@@ -255,6 +255,11 @@ a box that overflows its clip is the one thing worth seeing.
 
 ## Input, focus, and the tree
 
+Layout targets live in `rect`, and the layout glide advances `drawn`. A page transition adds a
+temporary translation through `ChildVisualOffset`. Painting, hit testing and accessibility use
+`VisualBounds()` so all three read the same position. The page's layout continues to work in its
+normal coordinates.
+
 - Hit testing descends from the root, skipping invisible subtrees and anything outside its parent's
   clip, last child first. Capture and focus stay where they are, on the window.
 - Tab order is document order, so a page no longer has to keep its control order in step with its

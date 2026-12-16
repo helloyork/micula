@@ -259,8 +259,8 @@ struct DropDown : Widget {
         p.Text(glyph::kChevronDown, { rect.right - 28, rect.top, rect.right, rect.bottom },
                p.font->icon, c.textSecondary);
         if (ShowFocusRing()) {
-            const D2D1_RECT_F o = { rect.left - 2, rect.top - 2, rect.right + 2, rect.bottom + 2 };
-            p.StrokeRound(o, metric::kRadiusControl + 2, c.textPrimary, 2.0f);
+            const RectF ring = FocusRingBox(rect);
+            p.StrokeRound(ring, metric::kRadiusControl + rect.left - ring.left, c.textPrimary, 2.0f);
         }
     }
 

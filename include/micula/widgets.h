@@ -53,6 +53,7 @@
 #include "image_view.h"
 #include "shortcut.h"
 #include "navigation_view.h"
+#include "page_host.h"
 #include "progress_bar.h"
 #include "progress_ring.h"
 #include "scroll_view.h"

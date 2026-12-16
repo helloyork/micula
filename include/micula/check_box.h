@@ -101,8 +101,7 @@ struct CheckBox : Widget {
             p.Text(glyph::kCheck, { box.left + 2, box.top, box.right, box.bottom },
                    p.font->icon, Fade(tick, k));
         if (ShowFocusRing()) {
-            const D2D1_RECT_F o = { rect.left - 2, rect.top - 1, rect.right + 2, rect.bottom + 1 };
-            p.StrokeRound(o, 5.0f, c.textPrimary, 2.0f);
+            p.StrokeRound(FocusRingBox(rect, 2.0f, 1.0f), 5.0f, c.textPrimary, 2.0f);
         }
 
         const D2D1_COLOR_F fg = enabled ? c.textPrimary : c.textDisabled;

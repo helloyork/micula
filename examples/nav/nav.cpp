@@ -6,7 +6,7 @@
 // The state can be asked for on the command line, so that a state worth looking at does not have to be
 // clicked into, and nothing is remembered between runs:
 //
-//     micula-nav style=2 open=0 scrim=1 nav=24 page=1 surface=0 transition=0
+//     micula-nav style=2 open=0 scrim=1 nav=24 page=1 surface=0 transition=3
 //
 // `--dump` prints the rectangles the shell came out as, with no window anywhere: the same mode
 // examples/gallery has, and the one to reach for when the pane and the page disagree about where the
@@ -34,7 +34,7 @@ namespace {
 // --- the state: file scope, and deliberately not saved ------------------------------------------
 int   page       = 0;              // the row the window opens on
 int   paneStyle  = 1;              // PaneStyle: Fixed, Toggle, Peek, Minimal
-int   pageSwitch = 1;              // NavigationView::Transition: None, Entrance
+int   pageSwitch = 1;              // NavigationView::Transition
 int   navRows    = 0;              // extra rows: `nav=24` for a pane taller than the window
 bool  paneSlides = true;           // whether the width animates
 bool  paneScrim  = false;          // whether an overlay pane dims the page
@@ -55,7 +55,7 @@ bool  onBattery  = false;
 bool  downloads = true, desktop = false, screenshots = true, hidden = false;
 
 const wchar_t *const kStyles[] = { L"Fixed", L"Toggle", L"Peek", L"Minimal" };
-const wchar_t *const kTransitions[] = { L"None", L"Fade", L"Entrance" };
+const wchar_t *const kTransitions[] = { L"None", L"Fade", L"Entrance", L"Slide" };
 const wchar_t *const kWhen[] = { L"At sign-in", L"Daily", L"Weekly" };
 const wchar_t *const kTimes[] = { L"Midnight", L"2:00", L"4:00", L"6:00", L"Noon", L"18:00" };
 const wchar_t *const kBackdrops[] = { L"Mica", L"Acrylic", L"Mica Alt" };
@@ -114,7 +114,7 @@ void ReadState(const wchar_t *cmd) {
     // Off is the same shell on a flat background -- which is what a window that paints its own has
     // nothing for a translucent layer to be over.
     pageSurface = number(L"surface=", pageSurface ? 1 : 0) != 0;
-    pageSwitch = (std::min)((std::max)(number(L"transition=", pageSwitch), 0), 2);
+    pageSwitch = (std::min)((std::max)(number(L"transition=", pageSwitch), 0), 3);
     paneOpenW  = (float)number(L"width=", (int)paneOpenW);
     windowBackdrop = (std::min)((std::max)(number(L"backdrop=", windowBackdrop), 0), 4);
     // The library's animation switch, which is not the pane's: `animate=` above is the pane's own.
@@ -236,8 +236,8 @@ void PanePage(ScrollView *sheet) {
         ->value = [] { return nav && nav->pane->Pushes() ? L"pushes the page" : L"over the page"; };
 
     Setting(sheet, glyph::kBusy, L"How a page arrives",
-            L"Fade comes up from nothing, Entrance rises the last 24 DIP into place while it does")
-        ->Set(new Segmented({ kTransitions[0], kTransitions[1], kTransitions[2] }, pageSwitch,
+            L"Slide follows the order of the sidebar. Entrance rises 24 DIP while fading in.")
+        ->Set(new Segmented({ kTransitions[0], kTransitions[1], kTransitions[2], kTransitions[3] }, pageSwitch,
                             [](int i) { pageSwitch = i; Apply(); }));
 
     sheet->Add(new Heading(L"Keys and the button"));

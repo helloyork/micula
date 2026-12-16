@@ -203,8 +203,8 @@ struct ToggleSwitch : Widget {
                           p.Brush(knobColor));
 
         if (ShowFocusRing()) {
-            const D2D1_RECT_F o = { track.left - 3, track.top - 3, track.right + 3, track.bottom + 3 };
-            p.StrokeRound(o, h / 2 + 3, c.textPrimary, 2.0f);
+            const RectF ring = FocusRingBox(track, 3.0f, 3.0f);
+            p.StrokeRound(ring, h / 2 + track.left - ring.left, c.textPrimary, 2.0f);
         }
 
         // An empty label means the caller is drawing the words itself -- which is what
