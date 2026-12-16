@@ -1,5 +1,6 @@
 #include <micula/side_nav.h>
 #include <micula/drop_down.h>
+#include <micula/text_box.h>
 #include <cstdio>
 #include <cstdlib>
 
@@ -8,8 +9,92 @@ static void Require(bool ok, const char *message) {
     if (!ok) { std::fprintf(stderr, "FAIL: %s\n", message); std::exit(1); }
 }
 
+static void TestFlyoutDismissal() {
+    Animations(true);
+    Surface host;
+    auto *root = new View();
+    host.content.reset(root);
+    root->host = &host;
+    root->rect = Rect(0, 0, 300, 240);
+    const auto deactivate = [&] {
+        host.DismissIn(root, Surface::DismissReason::WindowDeactivated);
+    };
+    const auto addFlyout = [&] {
+        auto *flyout = root->Add(new Flyout(Rect(16, 8, 180, 14)));
+        flyout->rect = root->rect;
+        flyout->Add(new View())->rect = Rect(16, 32, 180, 150);
+        return flyout;
+    };
+
+    auto *menu = addFlyout();
+    deactivate();
+    Require(menu->Leaving(), "a default flyout must dismiss on deactivation during entrance");
+    root->Remove(menu);
+
+    struct LegacyEditor : Flyout {
+        LegacyEditor() : Flyout({}) {}
+        void Dismiss() override {}
+    };
+    auto *legacy = root->Add(new LegacyEditor());
+    deactivate();
+    Require(!legacy->Leaving(), "an unset policy must preserve a custom Dismiss override");
+    root->Remove(legacy);
+
+    menu = addFlyout();
+    menu->dismissOnDeactivate = true;
+    menu->lightDismiss = false;
+    menu->arrive.Set(1);
+    menu->OnPress(4, 4);
+    host.DismissOthers(nullptr, 4, 4);
+    Require(!menu->Leaving(), "both outside press paths must respect disabled light-dismiss");
+    deactivate();
+    Require(menu->Leaving(), "explicit deactivation must work with light-dismiss off");
+    root->Remove(menu);
+
+    for (const bool revert : {false, true}) {
+        const std::wstring original = L"Original";
+        auto *editor = addFlyout();
+        editor->dismissOnDeactivate = false;
+        auto *input = editor->panel->Add(new TextBox());
+        input->SetText(original);
+        input->onChange = [&](const std::wstring &text) { editor->lightDismiss = text == original; };
+        const auto pressBackdrop = [&] {
+            host.PressAt(4, 4, Surface::Hand::Mouse);
+            host.ReleaseAt(Surface::Hand::Mouse);
+        };
+
+        Require(!editor->BackdropReady(), "flyout must start with its entrance in progress");
+        pressBackdrop();
+        Require(!editor->Leaving(), "backdrop must ignore presses during entrance");
+        editor->arrive.Set(1);
+        auto *dropdown = editor->panel->Add(new DropDown({L"One", L"Two"}, 0, [](int) {}));
+        dropdown->rect = Rect(4, 50, 120, 26);
+        dropdown->SetOpen(true);
+        Require(dropdown->open, "nested dropdown must be open before deactivation");
+        deactivate();
+        Require(!dropdown->open, "deactivation must close a dropdown inside a persistent flyout");
+        Require(!editor->Leaving() && input->text == original,
+                "clean editor must survive deactivation");
+
+        input->AccessibleSetValue(L"Draft");
+        deactivate();
+        pressBackdrop();
+        Require(!editor->Leaving() && input->text == L"Draft",
+                "dirty editor must keep its draft through deactivation and backdrop presses");
+        if (revert) {
+            input->AccessibleSetValue(original);
+            pressBackdrop();
+            Require(editor->Leaving(), "restoring the original text must restore backdrop dismissal");
+        } else {
+            Require(editor->Escape() && editor->Leaving(), "Esc must still dismiss a dirty editor");
+        }
+        root->Remove(editor);
+    }
+}
+
 // No HWND or graphics device: use the real dispatch and animation state.
 int main() {
+    TestFlyoutDismissal();
     {
         int changes=0;
         DropDown dd({L"One",L"Two",L"Three"},1,[&](int){++changes;});

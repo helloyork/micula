@@ -541,7 +541,8 @@ that make it a layer rather than a control that happens to be raised.
 | Member | Description |
 |---|---|
 | `bool modal` | Default true. The layer takes the input *under* it: its rectangle is the page (see `CoverPage()`), so a click that is not on something the layer itself put there lands on the layer and stops there. |
-| `bool lightDismiss` | Default **false**, enabled by flyouts. Once the entrance transition finishes, pressing outside `Body()` dismisses the layer. Window deactivation can dismiss it during the transition. |
+| `bool lightDismiss` | Default **false**, enabled by flyouts. Once the entrance transition finishes, pressing outside `Body()` dismisses the layer. Changes take effect on the next press. |
+| `std::optional<bool> dismissOnDeactivate` | Set to **false** to keep the layer open when the window loses activation, or **true** to dismiss it even during the entrance transition. The default, `std::nullopt`, uses the existing `Dismiss()` behavior, which follows `lightDismiss` for a standard layer. Controls inside the layer apply their own deactivation policies. |
 | `bool smoke` | Default false. Dims what is behind it, over black, by `smokeAlpha`. The same black the pane puts on a page it floats over. |
 | `float smokeAlpha` | Default 0.14. The dim's own alpha: a dialog that wants to be the only thing on screen turns it up, a suggestion turns it down. |
 | `bool escape` | Default true. Esc closes it -- the window offers Esc to the layer before the page's `OnCancel()`. A dialog with a job still running says false. |
@@ -554,6 +555,10 @@ that make it a layer rather than a control that happens to be raised.
 | `bool Leaving() const` | On its way out. The window takes no clicks while a layer is: what is being dismissed is not a place to be pressed again. |
 | `bool HasLeft() const` | Leaving, and the fade has finished. The window sweeps these away after the frame's tick. |
 | `float Arrival() const` | How far the layer has arrived: 0 as it comes up, 1 at rest, and on its way back down while it leaves. For a subclass that draws a panel of its own and wants it to come in on the same clock. |
+
+For an editor flyout, set `dismissOnDeactivate = false` when creating it. In the editor's
+change handler, assign `flyout->lightDismiss = (text == initialText)` so background presses close
+it when the draft matches the original. Escape follows the layer's `escape` setting.
 
 **Add the layer first and what sits on it after it**, with a higher `z`: the hit test reaches the
 last added of the raised controls while the painter orders by `z`, and this is the order that makes

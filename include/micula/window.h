@@ -91,6 +91,7 @@
 #include <map>
 #include "key_combination.h"
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 #include <tuple>
@@ -737,9 +738,9 @@ struct Layer;
 //
 //   - `modal` takes the input *under* it. The rectangle of a page-level layer is the page, so a
 //     click that is not on something the layer put there lands on the layer and stops there.
-//   - `lightDismiss` closes it when a click misses it or the window loses activation: both arrive
-//     through the `Dismiss()` every widget gets, and what "closed" *means* is the page's, given as
-//     `onDismiss`.
+//   - `lightDismiss` closes it when a click misses it. `dismissOnDeactivate` can set a separate
+//     policy for loss of window activation. An unset policy preserves the layer's existing
+//     `Dismiss()` behavior.
 //
 //     **It is off by default, and having it as a switch at all is the point.** A click that misses
 //     a flyout closing it is what a flyout is; a question that has to be answered -- *this file has
@@ -755,6 +756,7 @@ struct Layer;
 struct Layer : Widget {
     bool modal = true;
     bool lightDismiss = false;
+    std::optional<bool> dismissOnDeactivate;
     bool smoke = false;
     // Keep picker focus by default. Form layers can commit an edit on blank presses.
     bool blurOnBlankPress = false;
@@ -813,10 +815,17 @@ struct Layer : Widget {
         if (!Inside(Body(), x, y)) Close();
     }
 
-    // The click missed what the layer put on screen, or the window was deactivated: for a layer
-    // that light-dismisses, that is a dismissal.
+    // A dismissal request outside the layer follows its light-dismiss policy.
     void Dismiss() override {
         if (lightDismiss && onDismiss) Close();
+    }
+
+    void OnWindowDeactivated() override {
+        if (!dismissOnDeactivate.has_value()) {
+            Dismiss();
+        } else if (*dismissOnDeactivate && onDismiss) {
+            Close();
+        }
     }
 
     void Paint(const Painter &p) override {
@@ -1271,7 +1280,8 @@ struct Surface {
     bool SendMove(Widget *w, float x, float y, Widget *over);
     // Everything puts away what it is showing -- an open list, a peeked pane. A walk rather than a
     // broadcast to a list, and a broadcast because a control cannot see a click it did not get.
-    void DismissIn(Widget *w);
+    enum class DismissReason { General, WindowDeactivated };
+    void DismissIn(Widget *w, DismissReason reason = DismissReason::General);
 
     // The keyboard focus, and the one thing a surface cannot answer for itself: what the automation tree
     // is told about it. `Window` overrides `FocusMoved` to raise the focus event; a surface that
@@ -3129,11 +3139,12 @@ inline bool Surface::SendMove(Widget *w, float x, float y, Widget *over) {
 // Everything puts away what it is showing -- an open list, a peeked pane. A walk rather than a
 // broadcast to a list, and the reason it is a broadcast at all is that a control cannot see a click
 // or a deactivation it did not get.
-inline void Surface::DismissIn(Widget *w) {
+inline void Surface::DismissIn(Widget *w, DismissReason reason) {
     for (const auto &child : w->children) {
-        child->Dismiss();
+        if (reason == DismissReason::WindowDeactivated) child->OnWindowDeactivated();
+        else child->Dismiss();
         child->hover = false;
-        DismissIn(child.get());
+        DismissIn(child.get(), reason);
     }
 }
 
@@ -6325,11 +6336,8 @@ inline LRESULT CALLBACK Window::Proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         // its controls work out from `Active()` rather than being told. See `Surface::BlinkCaret`.
         if (self->active) self->WakeCaret();
         self->Invalidate();
-        // A window that has just been alt-tabbed away from must not leave a flyout
-        // hanging open over its own page, waiting for a click it will never get -- nor a
-        // control lit under the pointer it no longer has. Alt-tab moves no mouse, so
-        // there is no WM_MOUSELEAVE to do the second; the hover would sit there until the
-        // pointer happened to move over this window again.
+        // Apply the deactivation policy to every control, including those inside a layer
+        // that stays open. Alt+Tab moves no mouse, so clear hover here as well.
         //
         // The gesture in progress ends here too. Losing the capture has its own message
         // and usually arrives first, which is why CancelCapture is written to be harmless
@@ -6339,7 +6347,7 @@ inline LRESULT CALLBACK Window::Proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         if (!self->active) {
             self->CancelCaptionPress();
             self->CancelCapture();
-            if (self->content) self->DismissIn(self->content.get());
+            if (self->content) self->DismissIn(self->content.get(), DismissReason::WindowDeactivated);
         }
         self->Invalidate();
         break;

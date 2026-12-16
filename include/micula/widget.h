@@ -174,6 +174,8 @@ struct Widget {
     // Something happened that should put away anything transient this widget is showing: a press
     // somewhere else, the window being deactivated.
     virtual void Dismiss() {}
+    // The host window lost activation. Transient controls dismiss by default.
+    virtual void OnWindowDeactivated() { Dismiss(); }
     virtual bool OnKey(WPARAM /*vk*/) { return false; }
     virtual bool OnChar(wchar_t /*c*/) { return false; }
     // **What an input method is composing, before any of it is committed.** An application that draws its

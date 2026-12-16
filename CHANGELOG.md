@@ -38,6 +38,8 @@ library can be: a minor version may break.
 - Dropdowns can show optional icons in the collapsed control and its option list.
 
 - Windows form layers can clear focus when the user presses blank space inside the layer.
+- Windows layers can set a window-deactivation dismissal policy independently of backdrop presses.
+  An editor flyout can stay open when switching windows while its temporary dropdowns close.
 
 - Windows ImageView supports width and height decode limits, worker-thread
   decoding with `DecodeImage`, and UI-thread upload of decoded `ImagePixels`.

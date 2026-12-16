@@ -9,9 +9,8 @@
 //     the pointer under it is the flyout's and the wheel offered to the flyout's subtree is never
 //     offered to the page's. Nothing had to be taught either one -- a layer that covers the page is a
 //     layer the page is not reached through.
-//   - **It light-dismisses**: a click that misses the panel, or the window losing activation, closes
-//     it. That is what `Layer` is for, and it needs the covering: the click that misses the panel has
-//     to land on the layer for the layer to hear about it.
+//   - **It light-dismisses**: a click that misses the panel closes it. It also closes when the window
+//     loses activation by default. Set `dismissOnDeactivate` to false to keep it open across switches.
 //   - **It is anchored**: the panel is placed under the control that opened it, or over it when the
 //     room below is not enough, and it points at that control with an edge that touches it.
 //
