@@ -13,6 +13,8 @@ library can be: a minor version may break.
   along the sidebar's row order, and the `micula-nav` example offers a Slide option.
 
 - Windows supports in-window drag and drop with sortable cards, target coordinates and drop feedback.
+  Drag sources can opt in to the middle, right, X1, and X2 mouse buttons. Only the initiating
+  button can release the drag.
   An optional desktop overlay draws previews outside the source window with configurable opacity
   and per-monitor DPI. Feedback arrows can draw on the desktop independently of preview opacity.
   The demo includes card ordering, two inventory grids, and toggles for the desktop overlay,

@@ -1033,6 +1033,8 @@ struct Surface {
     // un-press what the finger pressed, nor drag what the finger is dragging -- and the two are usually
     // both on the machine, with the mouse resting somewhere else on the screen entirely.
     Hand capturing = Hand::Mouse;
+    MouseButton captureButton = MouseButton::None;
+    unsigned handledMouseButtons = 0;
     struct DragSession {
         LocalDrag source;
         DragPosition position;
@@ -1188,9 +1190,9 @@ struct Surface {
     // The whole input path, shared: a press finds the control under it and remembers it, a move drives
     // whatever that control is doing, a release decides whether it was a click. A menu needs all three,
     // so none of it is a window's business in particular.
-    void PressAt(float x, float y, Hand hand);
+    bool PressAt(float x, float y, Hand hand, MouseButton button = MouseButton::Left);
     bool MoveTo(float x, float y, Hand hand, bool contact);
-    void ReleaseAt(Hand hand);
+    void ReleaseAt(Hand hand, MouseButton button = MouseButton::Left);
     Widget *PanTargetFor(Widget *w);
     // One widget is hovered and every other one is not. A walk rather than a loop over a list, and the
     // point of doing it from the frame rather than from a mouse message is that the widget which is *not*
@@ -3164,6 +3166,7 @@ inline bool Widget::ArmDrag(LocalDrag drag) {
     session->position.press = session->position.pointer = {w->pressX, w->pressY};
     session->position.origin = session->position.preview = w->DrawnBox(drag.visual);
     session->position.previewAnchor = session->position.press;
+    session->position.button = w->captureButton;
     session->started = MonotonicSeconds();
     session->source = std::move(drag);
     w->localDrag = std::move(session);
@@ -3292,6 +3295,7 @@ inline bool Surface::UpdateLocalDrag(float x, float y, bool allowStart) {
 
 inline void Surface::CancelCapture() {
     Widget *w = capture;
+    const auto button = captureButton;
     const bool armed = bool(localDrag);
     const bool drag = armed && localDrag->position.phase == DragPhase::Dragging;
     if (armed && !DragWidgetAttached(w)) w = nullptr;
@@ -3307,7 +3311,7 @@ inline void Surface::CancelCapture() {
     w->pressed = false;
     if (!drag && w->enabled) {
         if (armed) w->OnPressCanceled();
-        else w->OnRelease();
+        else w->OnRelease(button);
     }
     Invalidate();
 }
@@ -3323,6 +3327,27 @@ inline bool Surface::HandMessage(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     const float s = scale();
     const float mx = (float)GET_X_LPARAM(lp) / s;
     const float my = (float)GET_Y_LPARAM(lp) / s;
+    const auto extraButton = [&] {
+        if (m == WM_MBUTTONDOWN || m == WM_MBUTTONUP) return MouseButton::Middle;
+        return GET_XBUTTON_WPARAM(wp) == XBUTTON1 ? MouseButton::X1 : MouseButton::X2;
+    };
+    const auto release = [&](MouseButton button) {
+        const unsigned bit = 1u << static_cast<unsigned>(button);
+        const bool handled = (handledMouseButtons & bit) != 0;
+        handledMouseButtons &= ~bit;
+        if (!capture || capturing != Hand::Mouse || captureButton != button) return handled || capture;
+        pointerX = mx;
+        pointerY = my;
+        ReleaseAt(Hand::Mouse, button);
+        return true;
+    };
+    const auto pressAlternate = [&](MouseButton button) {
+        const unsigned bit = 1u << static_cast<unsigned>(button);
+        handledMouseButtons &= ~bit;
+        if (!capture && !PressAt(mx, my, Hand::Mouse, button)) return false;
+        handledMouseButtons |= bit;
+        return true;
+    };
     switch (m) {
     case WM_MOUSEMOVE:
         TrackLeave();
@@ -3336,14 +3361,19 @@ inline bool Surface::HandMessage(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         PressAt(mx, my, Hand::Mouse);
         return true;
     case WM_LBUTTONUP:
-        if (capturing == Hand::Mouse && localDrag) { pointerX = mx; pointerY = my; }
-        ReleaseAt(Hand::Mouse);
+        release(MouseButton::Left);
         return true;
+    case WM_MBUTTONDOWN:
+    case WM_XBUTTONDOWN:
+        return pressAlternate(extraButton());
+    case WM_MBUTTONUP:
+    case WM_XBUTTONUP:
+        return release(extraButton());
+    case WM_RBUTTONDOWN:
+        return pressAlternate(MouseButton::Right);
     case WM_RBUTTONUP: {
-        // **The context menu, and the only place a right-click is heard.** A right-press on its own is not
-        // a gesture -- nothing moves and nothing highlights -- so a menu opens on the release, which is also
-        // where Windows opens one. Answered where it was asked: the widget under the hand, whose menu may
-        // be one it inherited from the card it sits on. See `Menus` in menu.h.
+        if (release(MouseButton::Right)) return true;
+        // Unclaimed right clicks open the context menu on release.
         POINT at = { GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
         ClientToScreen(h, &at);
         return ContextMenu(HitTest(mx, my), at);
@@ -3496,8 +3526,12 @@ inline bool Surface::HandMessage(HWND h, UINT m, WPARAM wp, LPARAM lp) {
 // the widget's callbacks are, what a click means -- is written here once and reached from two message
 // handlers, and the hand decides only what a hand really decides. See `Hand`, and the two handlers in
 // `Proc`.
-inline void Surface::PressAt(float x, float y, Hand hand) {
-    if (localDrag) return;
+inline bool Surface::PressAt(float x, float y, Hand hand, MouseButton button) {
+    if (capture || localDrag) return false;
+    if (hand != Hand::Mouse) button = MouseButton::None;
+    const bool alternate = button != MouseButton::None && button != MouseButton::Left;
+    Widget *w = HitTest(x, y);
+    if (alternate && (!w || !w->AcceptsMouseButton(button))) return false;
     // **A press is an operation on the caret**, whether or not it turns out to move it: it is where the
     // caret goes next, and Windows' own edit control puts the caret back on screen for it. See `WakeCaret`.
     WakeCaret();
@@ -3506,8 +3540,8 @@ inline void Surface::PressAt(float x, float y, Hand hand) {
     pointerX = x;
     pointerY = y;
     pointerHand = hand;    capturing = hand;
+    captureButton = button;
     panning = nullptr;
-    Widget *w = HitTest(x, y);
     // Everything else puts away whatever it was showing. This is what closes an open
     // drop-down when the click lands somewhere else -- including on nothing, which is
     // the case the control itself can never see.
@@ -3518,6 +3552,7 @@ inline void Surface::PressAt(float x, float y, Hand hand) {
     // taken on it would leave the capture pointing at memory that is going: the mouse-up
     // after it is the crash. So the hit test is made again, on the page that is there now.
     w = HitTest(x, y);
+    if (alternate && (!w || !w->AcceptsMouseButton(button))) return false;
     // Clicking anywhere takes the focus ring away again: it is a keyboard
     // affordance, and a mouse user who has just clicked a button does not want the
     // rectangle left behind on it.
@@ -3548,9 +3583,9 @@ inline void Surface::PressAt(float x, float y, Hand hand) {
         // this running, and a press position that disagrees with the hit test by a
         // pixel is a gesture that grabbed the wrong sub-region of its own control. In the
         // widget's own space, which is the space its `rect` is in.
-        if (capture != w) return;
+        if (capture != w) return true;
         const D2D1_POINT_2F at = LocalPoint(w, x, y);
-        w->OnPress(at.x, at.y);
+        w->OnPress(at.x, at.y, button);
     } else if (!LeavingLayer()) {
         // Nothing at all, and no layer on its way out to have swallowed the click -- and a layer
         // that is leaving *is* what swallows it: the hit test answers with nothing while one is
@@ -3560,6 +3595,7 @@ inline void Surface::PressAt(float x, float y, Hand hand) {
         SetFocusTo(nullptr);
     }
     Invalidate();
+    return true;
 }
 
 // What the pointer is over: the capture while one is held, and the hit test otherwise. The one
@@ -3660,8 +3696,9 @@ inline bool Surface::MoveTo(float x, float y, Hand hand, bool contact) {
     return changed || tracks;
 }
 
-inline void Surface::ReleaseAt(Hand hand) {
-    if (hand != capturing) return;
+inline void Surface::ReleaseAt(Hand hand, MouseButton button) {
+    if (hand != capturing || (hand == Hand::Mouse && button != captureButton)) return;
+    button = captureButton;
     // The hand is off: whatever the press and any drag did to the caret is finished with, and the caret
     // starts its period over, showing. See `WakeCaret`.
     WakeCaret();
@@ -3707,22 +3744,23 @@ inline void Surface::ReleaseAt(Hand hand) {
         w->pressed = false;
         Invalidate();
         const auto uid = w->uid;
-        const bool doubleClick = click && hand == Hand::Mouse && lastClickWidget == w &&
+        const bool primaryClick = click && button == MouseButton::Left;
+        const bool doubleClick = primaryClick && lastClickWidget == w &&
             lastClickUid == uid && (MonotonicSeconds() - lastClickTime) * 1000 <= GetDoubleClickTime() &&
             std::fabs(pointerX - lastClickPoint.x) * scale() <= GetSystemMetrics(SM_CXDOUBLECLK) * 0.5f &&
             std::fabs(pointerY - lastClickPoint.y) * scale() <= GetSystemMetrics(SM_CYDOUBLECLK) * 0.5f;
-        lastClickWidget = click && hand == Hand::Mouse && !doubleClick ? w : nullptr;
+        lastClickWidget = primaryClick && !doubleClick ? w : nullptr;
         lastClickUid = uid;
         lastClickTime = MonotonicSeconds();
         lastClickPoint = {pointerX, pointerY};
-        if (w->enabled) w->OnRelease();
+        if (w->enabled) w->OnRelease(button);
         // OnClick last, and after the state is already tidy: a click can replace
         // the entire widget list (that is what "next page" is), and touching `w`
         // after that is a use-after-free. OnRelease goes before it for the same
         // reason -- by the time OnClick has returned, `w` may not exist.
         if (click && DragWidgetAttached(w) && w->uid == uid) {
             if (doubleClick) w->OnDoubleClick();
-            else w->OnClick();
+            else w->OnClick(button);
         }
     }
 }
@@ -6385,11 +6423,15 @@ inline LRESULT CALLBACK Window::Proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         // `WM_SETCURSOR` case in `Surface::HandMessage`.
         if (self->HandMessage(h, m, wp, lp)) return 0;
         break;
+    case WM_MBUTTONDOWN:
+    case WM_MBUTTONUP:
+    case WM_XBUTTONDOWN:
+    case WM_XBUTTONUP:
+        if (self->HandMessage(h, m, wp, lp))
+            return (m == WM_XBUTTONDOWN || m == WM_XBUTTONUP) ? TRUE : 0;
+        break;
     case WM_MOUSELEAVE:
     case WM_LBUTTONDOWN:
-    // **The right button, for the one thing it does here**, which is a context menu on the release. A
-    // right-press on its own is not a gesture -- nothing moves and nothing highlights -- and the release
-    // is where Windows opens a menu too. See `Surface::HandMessage`.
     case WM_RBUTTONDOWN:
     case WM_RBUTTONUP:
     // ---- a finger, and a pen ----------------------------------------------------------------------

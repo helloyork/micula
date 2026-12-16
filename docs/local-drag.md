@@ -10,6 +10,17 @@ click handling. The second qualifying mouse click calls `OnDoubleClick`, whose d
 `OnClick`. When the drag takes over, `OnPressCanceled` ends the ordinary press. Release
 of the resulting drag goes through the drop callback.
 
+Mouse drags can start with the left, middle, right, X1 or X2 button. Override
+`AcceptsMouseButton` on the source widget to opt in to an additional button.
+`OnPress(x, y, button)` receives the button and forwards to the existing two-argument
+callback by default. A claimed right press uses the same capture path as a left press.
+Unclaimed right clicks keep their context menu behavior. Only the initiating button
+can release the drag.
+
+Check `DragPosition::button` from preview or drop callbacks. Touch and pen contact
+report `MouseButton::None`. Override `OnClick(MouseButton)` to handle clicks with
+additional buttons if a drag never starts.
+
 `LocalDrag::threshold` is a distance in DIPs for mouse, pen and `TouchDrag::Handle`.
 Use `TouchDrag::Hold` for a stationary touch pickup. Movement before the hold has elapsed
 lets normal touch scrolling take the gesture. The default, `TouchDrag::Disabled`, leaves

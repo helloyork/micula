@@ -85,6 +85,9 @@ struct SlotView : Widget {
 
     void OnClick() override { status.SetText(L"Clicked " + accessibleName); }
     void OnDoubleClick() override { status.SetText(L"Double-clicked " + accessibleName); }
+    bool AcceptsMouseButton(MouseButton button) const override {
+        return button == MouseButton::Middle || Widget::AcceptsMouseButton(button);
+    }
 
     static void PaintItem(const Painter &p, RectF box, const std::wstring &name, bool opaqueFill = false) {
         auto fill = Mix(p.pal->windowBg, p.pal->controlBgPressed, 0.7f);
@@ -217,7 +220,7 @@ struct Demo : Window {
         root->SetLayout(stack);
         auto *page = root->Add(new ScrollView());
         page->Add(new PageTitle(L"Drag and drop"));
-        auto *status = page->Add(new Label(L"Drag an item between grids. Touch and hold to pick it up."));
+        auto *status = page->Add(new Label(L"Drag with the left or middle button. Touch and hold to pick up an item."));
         auto *previewOptions = page->Add(new View());
         previewOptions->SetLayout(new RowLayout());
         previewOptions->Add(new ToggleSwitch(L"Desktop preview", inventory.desktopPreview,

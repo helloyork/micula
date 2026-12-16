@@ -151,6 +151,9 @@ struct Widget {
     // queued and this running, and a control that reads the cursor can disagree with the hit test
     // that chose it.
     virtual void OnPress(float /*x*/, float /*y*/) {}
+    // Opt in to additional mouse buttons on this widget.
+    virtual bool AcceptsMouseButton(MouseButton button) const { return button == MouseButton::Left; }
+    virtual void OnPress(float x, float y, MouseButton) { OnPress(x, y); }
     // The mouse moved while this widget holds capture, in the same space as OnPress. This and
     // OnPress are the whole of a drag; a control must not update itself out of Paint instead.
     virtual void OnDrag(float /*x*/, float /*y*/) {}
@@ -185,6 +188,10 @@ struct Widget {
     // the same event and cannot stand in for it: it fires only when the release lands back inside
     // the widget, which is exactly what a drag does not do.
     virtual void OnRelease() {}
+    virtual void OnRelease(MouseButton) { OnRelease(); }
+    virtual void OnClick(MouseButton button) {
+        if (button == MouseButton::Left || button == MouseButton::None) OnClick();
+    }
     virtual void OnPressCanceled() {}
     virtual void OnDoubleClick() { OnClick(); }
     // **Where an input method should put what it puts up itself**, in this widget's own space: its

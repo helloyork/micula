@@ -15,6 +15,7 @@ struct Widget;
 enum class DragAxis { Free, Horizontal, Vertical };
 enum class TouchDrag { Handle, Hold, Disabled };
 enum class DragPhase { Prepared, Dragging };
+enum class MouseButton { None, Left, Right, Middle, X1, X2 };
 
 struct DragPosition {
     DragPhase phase = DragPhase::Prepared;
@@ -29,6 +30,7 @@ struct DragPosition {
     std::optional<Target> target;
     // Physical screen pixels of the most recently presented desktop preview.
     std::optional<RECT> desktopPreview;
+    MouseButton button = MouseButton::None;
 };
 
 struct LocalDrag {

@@ -25,6 +25,8 @@ struct GridState {
     bool removeOnCommit{};
     TouchDrag touch = TouchDrag::Hold;
     double holdSeconds = 0;
+    MouseButton alternate = MouseButton::None;
+    MouseButton droppedWith = MouseButton::None;
 };
 
 struct Slot : View {
@@ -37,6 +39,9 @@ struct Slot : View {
     void OnDoubleClick() override { ++model.doubles; }
     void OnPressCanceled() override { ++model.canceled; }
     void OnRelease() override { ++model.released; }
+    bool AcceptsMouseButton(MouseButton button) const override {
+        return button == model.alternate || Widget::AcceptsMouseButton(button);
+    }
     void OnPress(float, float) override {
         if (!model.items[index]) return;
         LocalDrag drag;
@@ -61,6 +66,7 @@ struct Slot : View {
             Check(!host->DragState() && !host->capture, "commit should see a finished session");
             Check(at.target && at.target->accepted && at.target->id == 100 + to, "final target coordinates are available");
             ++state->commits;
+            state->droppedWith = at.button;
             std::swap(state->items[from], state->items[to]);
             host->ReleaseAt(Hand::Mouse);
             if (state->removeOnCommit) {
@@ -356,6 +362,56 @@ void SortCheck(bool animate) {
     host.CancelCapture();
 }
 
+void CheckMouseButtons() {
+    Scene scene;
+    const auto start = MAKELPARAM(10, 10), over = MAKELPARAM(120, 10);
+    const auto x1 = MAKEWPARAM(0, XBUTTON1), x2 = MAKEWPARAM(0, XBUTTON2);
+    const auto send = [&](UINT message, WPARAM keys, LPARAM at) {
+        return scene.host.HandMessage(nullptr, message, keys, at);
+    };
+    Check(!send(WM_MBUTTONDOWN, 0, start) && !send(WM_XBUTTONDOWN, x1, start) &&
+          !send(WM_RBUTTONDOWN, 0, start) && !scene.host.DragState(),
+          "extra buttons require widget opt-in");
+    scene.model.alternate = MouseButton::Middle;
+    Check(send(WM_MBUTTONDOWN, MK_MBUTTON, start) &&
+          scene.host.DragState()->button == MouseButton::Middle, "middle press arms with its own identity");
+    send(WM_MOUSEMOVE, MK_MBUTTON, over);
+    send(WM_LBUTTONDOWN, MK_MBUTTON | MK_LBUTTON, over);
+    send(WM_LBUTTONUP, MK_MBUTTON, over);
+    Check(scene.host.DragState() && scene.model.commits == 0, "left release cannot finish a middle drag");
+    Check(send(WM_MBUTTONUP, 0, over) && !scene.host.DragState() &&
+          scene.model.commits == 1 && scene.model.droppedWith == MouseButton::Middle,
+          "matching middle release commits once");
+    Check(send(WM_MBUTTONDOWN, MK_MBUTTON, over) && send(WM_MBUTTONUP, 0, over) &&
+          scene.model.clicks == 0 && scene.model.released == 1,
+          "middle short click does not invoke the legacy left-click action");
+
+    scene.model.alternate = MouseButton::X1;
+    Check(send(WM_XBUTTONDOWN, x1, over), "X1 starts an opted-in drag");
+    send(WM_MOUSEMOVE, MK_XBUTTON1, start);
+    Check(send(WM_XBUTTONUP, x2, start) && scene.host.DragState(),
+          "X2 release cannot end an X1 drag");
+    Check(send(WM_XBUTTONUP, x1, start) && scene.model.droppedWith == MouseButton::X1 &&
+          scene.model.commits == 2, "matching X1 release commits");
+
+    scene.model.alternate = MouseButton::Right;
+    Check(send(WM_RBUTTONDOWN, MK_RBUTTON, start), "right press can explicitly claim capture");
+    send(WM_MOUSEMOVE, MK_RBUTTON, over);
+    scene.host.CancelCapture();
+    Check(send(WM_RBUTTONUP, 0, over) && !scene.host.DragState() && scene.model.commits == 2,
+          "right release after cancellation is consumed without committing");
+    Check(send(WM_RBUTTONDOWN, MK_RBUTTON, start), "right button can start the next drag after cancellation");
+    send(WM_MOUSEMOVE, MK_RBUTTON, over);
+    Check(send(WM_RBUTTONUP, 0, over) && scene.model.droppedWith == MouseButton::Right &&
+          scene.model.commits == 3, "matching right release commits");
+
+    scene.model.alternate = MouseButton::X2;
+    Check(send(WM_XBUTTONDOWN, x2, over), "X2 can start its own drag");
+    send(WM_MOUSEMOVE, MK_XBUTTON2, start);
+    Check(send(WM_XBUTTONUP, x2, start) && scene.model.droppedWith == MouseButton::X2 &&
+          scene.model.commits == 4, "matching X2 release commits");
+}
+
 }  // namespace
 
 int main(int argc, char **argv) {
@@ -364,6 +420,7 @@ int main(int argc, char **argv) {
         return 0;
     }
     CheckDesktopGeometry();
+    CheckMouseButtons();
     {
         Scene scene;
         scene.Press();
