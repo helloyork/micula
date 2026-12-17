@@ -334,6 +334,8 @@ struct CardExpander;
 
 struct CardExpanderHeader : Card {
     CardExpander *owner;
+    // Extra DIPs to the left for a trailing action. Reserve its space in the header layout.
+    float chevronInset{};
     CardExpanderHeader(CardExpander *group, std::wstring title, std::wstring detail)
         : Card(std::move(title), std::move(detail)), owner(group) { trailingSpace = 32.0f; }
 
@@ -479,7 +481,7 @@ inline void CardExpanderHeader::Paint(const Painter &p) {
     const float radius = owner->items->GroupLayout().radius;
     const float amount = Height(owner->items->rect) > 0.0f
         ? std::clamp(owner->Reveal() / (Height(owner->items->rect) + owner->BodyGap()), 0.0f, 1.0f) : 0.0f;
-    const float x = rect.right - layout->spec.cardPad - 12.0f;
+    const float x = rect.right - layout->spec.cardPad - 12.0f - chevronInset;
     const float y = (rect.top + rect.bottom) * 0.5f;
     D2D1::Matrix3x2F before;
     p.rt->GetTransform(&before);

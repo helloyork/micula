@@ -21,6 +21,15 @@ int main(){
     const RectF box=Rect(1,2,3,4);const PointF point=Point(5,6);
     const SizeF size=Size(7,8);const ColorF color=Rgba(.1f,.2f,.3f);
     Check(box.right==4&&box.bottom==6&&point.x==5&&size.height==8&&color.a==1,"public value helpers");
+    for (float width : {100.f, 320.f, 720.f}) {
+        const auto button = Rect(11, 8, width, 32);
+        const auto icon = detail::ButtonIconBox(button, 16, 48);
+        const float labelRight = icon.right + detail::kButtonIconGap + 48;
+        Check(icon.left - button.left == button.right - labelRight, "button must centre its icon and text together");
+        Check(Width(icon) == 16 && detail::kButtonIconGap == 6, "button icon width and spacing");
+    }
+    const auto narrow = detail::ButtonIconBox(Rect(11, 8, 12, 32), 16, 48);
+    Check(narrow.left == 11 && narrow.right == 23, "a narrow button constrains its icon to the button");
     // Compile the public drawing sequence without changing the native Painter fields.
     auto paint=[](const Painter &p){auto state=p.Save();p.PushClip(Rect(0,0,8,8));p.PopClip();p.Restore(state);};
     (void)paint;
