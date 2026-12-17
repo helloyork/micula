@@ -52,6 +52,30 @@ int main() {
             "compact buttons use contiguous square slots and free the former left edge");
     window.SetCompactCaptionButtons(false);
     Require(hit(2) == HTMINBUTTON, "standard button width can be restored at run time");
+    auto spaced = Window::DefaultCaptionButtons();
+    spaced.back().size = CaptionButtonSize::Standard;
+    spaced.back().gapAfter = 12.0f;
+    CaptionButton help;
+    help.size = CaptionButtonSize::Compact;
+    help.gapAfter = 12.0f;
+    CaptionButton hidden;
+    hidden.visible = false;
+    hidden.gapAfter = 50.0f;
+    spaced.insert(spaced.begin(), {help, hidden});
+    window.SetCaptionButtons(spaced);
+    const auto hitFromRight = [&](float offset) { return hit(0, 2 * offset); };
+    Require(hitFromRight(10) == HTCLOSE && hitFromRight(130) == HTMINBUTTON &&
+            hitFromRight(144) == HTCAPTION && hitFromRight(166) == HTBORDER &&
+            hitFromRight(190) == HTCAPTION,
+            "mixed widths and spacing skip hidden entries and leave the gap draggable");
+    window.SetCompactCaptionButtons(true);
+    Require(hitFromRight(40) == HTCLOSE && hitFromRight(100) == HTMINBUTTON &&
+            hitFromRight(116) == HTCAPTION && hitFromRight(137) == HTBORDER &&
+            hitFromRight(160) == HTCAPTION,
+            "fixed widths survive switching the window default");
+    window.SetCompactCaptionButtons(false);
+    window.SetCaptionButtons(Window::DefaultCaptionButtons());
+
     for (const auto &button : window.CaptionButtons())
         Require(!button.checked, "default buttons start unchecked");
 

@@ -78,10 +78,28 @@ For a toggle, set `checked` to the application's current state and update the li
 and a contrasting icon. Clicking dispatches the action without changing
 `checked` automatically. The close role always uses the standard close-button styling.
 
-Call `SetCompactCaptionButtons(true)` for 32 x 32 DIP slots across the whole button
-row, including its standard buttons. The default slots are 46 x 32 DIPs.
-`CompactCaptionButtons()` reports the current setting. The size can be changed before
-`Create()` or at run time on the window's UI thread.
+Call `SetCompactCaptionButtons(true)` to change the window's default button size from
+46 x 32 to 32 x 32 DIPs. `CompactCaptionButtons()` reports the current window setting.
+Each button's `size` defaults to `CaptionButtonSize::FollowWindow`. Use `Standard` or
+`Compact` to give it a fixed size. Both settings can be changed before `Create()` or
+at run time on the window's UI thread.
+
+Set a button's `gapAfter` to reserve space, in DIPs, before the next visible button.
+The gap is part of the draggable title bar. Spacing takes effect between visible
+buttons, so the row stays aligned to the right edge. For a compact Help button with
+an 8 DIP gap before Minimize, set these fields and insert the button at the front
+of the list.
+
+```cpp
+auto buttons = micula::Window::DefaultCaptionButtons();
+micula::CaptionButton help;
+help.icon = micula::Glyph(L"\uE897");
+help.onClick = [this] { OpenHelp(); };
+help.size = micula::CaptionButtonSize::Compact;
+help.gapAfter = 8.0f;
+buttons.insert(buttons.begin(), std::move(help));
+SetCaptionButtons(std::move(buttons));
+```
 
 In a visible window, the button row decelerates into its new width, and changing
 `checked` in an existing slot fades the accent fill and icon color. The hit targets

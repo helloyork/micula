@@ -87,6 +87,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <functional>
 #include <map>
 #include "key_combination.h"
@@ -1564,6 +1565,7 @@ struct Surface {
 // ---------------------------------------------------------------- Window
 
 enum class CaptionButtonRole { Minimize, Maximize, Close, Custom };
+enum class CaptionButtonSize { FollowWindow, Standard, Compact };
 
 struct CaptionButton {
     CaptionButtonRole role = CaptionButtonRole::Custom;
@@ -1571,6 +1573,8 @@ struct CaptionButton {
     Glyph icon;  // Empty uses the role's default icon.
     std::function<void()> onClick;  // Empty uses the role's default action.
     bool checked = false;  // Set by the application for a toggle that is on.
+    CaptionButtonSize size = CaptionButtonSize::FollowWindow;
+    float gapAfter = 0.0f;  // DIPs between this button and the next visible button.
 };
 
 struct Window : Surface {
@@ -1649,7 +1653,12 @@ private:
     int  captionHot = -1;
     int  captionDown = -1;
     float CaptionButtonsLeft() const;
-    float CaptionButtonWidth() const { return Animations() ? captionWidth.value : captionWidth.to; }
+    float CaptionButtonWidth(const CaptionButton &button) const;
+    static float CaptionButtonGap(const CaptionButton &button) {
+        const float gap = button.gapAfter;
+        return std::isfinite(gap) && gap > 0.0f ? gap : 0.0f;
+    }
+    D2D1_RECT_F CaptionButtonRect(const CaptionButton &button, float &left) const;
     static float CaptionChecked(const CaptionButton &button) {
         return button.visible && button.checked && button.role != CaptionButtonRole::Close ? 1.0f : 0.0f;
     }
@@ -2619,7 +2628,8 @@ inline void Window::SetCaptionButtons(std::vector<CaptionButton> buttons) {
     const auto &previous = CaptionButtons();
     const bool sameSlots = std::equal(buttons.begin(), buttons.end(), previous.begin(), previous.end(),
         [](const CaptionButton &a, const CaptionButton &b) {
-            return a.role == b.role && a.visible == b.visible;
+            return a.role == b.role && a.visible == b.visible && a.size == b.size &&
+                   CaptionButtonGap(a) == CaptionButtonGap(b);
         });
     const bool animate = sameSlots && Animations() && Visible();
     auto fades = sameSlots ? captionMotion : std::vector<CaptionButtonMotion>(buttons.size());
@@ -2650,10 +2660,25 @@ inline void Window::SetCompactCaptionButtons(bool compact) {
 
 inline float Window::CaptionButtonsLeft() const {
     float left = ClientW();
-    const float width = CaptionButtonWidth();
-    for (const auto &button : CaptionButtons())
-        if (button.visible) left -= width;
+    float gap = 0.0f;
+    for (const auto &button : CaptionButtons()) {
+        if (!button.visible) continue;
+        left -= gap + CaptionButtonWidth(button);
+        gap = CaptionButtonGap(button);
+    }
     return left;
+}
+
+inline float Window::CaptionButtonWidth(const CaptionButton &button) const {
+    if (button.size == CaptionButtonSize::Standard) return kCaptionBtnW;
+    if (button.size == CaptionButtonSize::Compact) return kCaptionH;
+    return Animations() ? captionWidth.value : captionWidth.to;
+}
+
+inline D2D1_RECT_F Window::CaptionButtonRect(const CaptionButton &button, float &left) const {
+    const D2D1_RECT_F rect = { left, 0, left + CaptionButtonWidth(button), kCaptionH };
+    left = rect.right + CaptionButtonGap(button);
+    return rect;
 }
 
 inline void Window::SetCaptionHot(int index) {
@@ -2732,12 +2757,10 @@ inline void Window::PaintCaption(const Painter &p) {
         p.Text(Title(), { titleLeft, 0, left - 8, kCaptionH }, p.font->caption, fg);
 
     const auto &buttons = CaptionButtons();
-    const float width = CaptionButtonWidth();
     for (int i = 0; i < static_cast<int>(buttons.size()); i++) {
         const auto &button = buttons[i];
         if (!button.visible) continue;
-        const D2D1_RECT_F r = { left, 0, left + width, kCaptionH };
-        left = r.right;
+        const auto r = CaptionButtonRect(button, left);
         Glyph icon = button.icon;
         if (!icon) {
             switch (button.role) {
@@ -2811,21 +2834,20 @@ inline LRESULT Window::CaptionHitTest(POINT screen, int *button) const {
     const float cy = client.y / s;
     if (cy >= 0 && cy < kCaptionH && cx >= 0 && cx < ClientW()) {
         float left = CaptionButtonsLeft();
-        const float width = CaptionButtonWidth();
         const auto &buttons = CaptionButtons();
         for (int i = 0; i < static_cast<int>(buttons.size()); i++) {
-            if (!buttons[i].visible) continue;
-            const float right = left + width;
-            if (cx >= left && cx < right) {
+            const auto &entry = buttons[i];
+            if (!entry.visible) continue;
+            const auto rect = CaptionButtonRect(entry, left);
+            if (cx >= rect.left && cx < rect.right) {
                 if (button) *button = i;
-                switch (buttons[i].role) {
+                switch (entry.role) {
                 case CaptionButtonRole::Minimize: return HTMINBUTTON;
                 case CaptionButtonRole::Maximize: return HTMAXBUTTON;
                 case CaptionButtonRole::Close: return HTCLOSE;
                 case CaptionButtonRole::Custom: return HTBORDER;
                 }
             }
-            left = right;
         }
         return HTCAPTION;
     }
