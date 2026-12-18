@@ -6,7 +6,20 @@ library can be: a minor version may break.
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-18
+
 ### Added
+
+- Windows `TabStrip` supports fixed and editable tabs, pinned icons, flexible widths,
+  smooth horizontal scrolling, drag previews, reordering and opt-in tear-off callbacks.
+  `NavigationView` can show caption tabs on a single page, keep the sidebar steady
+  during caption height changes, or place the strip below the title.
+- A peeking sidebar can use the window backdrop. Its rounded page edge and optional
+  dimming follow the pane without moving the tabs or page contents.
+- Windows OLE drag and drop supports opt-in sources and targets across windows and
+  applications. See [Drag and drop](docs/drag-drop.md) for setup and data formats.
+- Windows `RichLabel` supports styled text runs. Labels support horizontal alignment,
+  and `TextBox` can hide its caret independently of selection and editing.
 
 - `PageHost` keeps pages in a shared viewport and switches between them using `PageTransition`.
   Slides support horizontal, vertical, and custom directions. `NavigationView` can slide
@@ -55,13 +68,15 @@ library can be: a minor version may break.
 - Windows title bar buttons can be reordered, hidden, or customized with glyphs
   and click callbacks. Buttons can show an animated accent highlight for checked
   state, and the row can animate between standard and compact square buttons.
-  The `micula-caption-demo` example demonstrates both transitions.
+  Individual buttons support custom sizing and spacing. The `micula-caption-demo`
+  example demonstrates both transitions.
 
 - Windows `ProgressRing` supports a custom start angle and clockwise or
   counterclockwise motion in both determinate and indeterminate modes.
 
 ### Fixed
 
+- Dialogs deliver their result only once. Buttons center icons and labels as a group.
 - Keyboard focus rings move inside the control when viewport clipping would cut their outer
   stroke, including list rows flush with the viewport edge.
 
