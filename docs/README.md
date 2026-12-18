@@ -8,6 +8,7 @@
 | [Custom controls](widget.md) | `Widget`, the base class of every control |
 | [Drawing](drawing.md) | `Painter`, palette, fonts, metrics, icons, animation helpers |
 | [Local drag and drop](local-drag.md) | Same-window drag sessions, inventory slots and sortable cards |
+| [Windows OLE drag and drop](drag-drop.md) | Opt-in drop targets, drag sources and Windows data formats |
 
 ## Headers
 

@@ -58,6 +58,11 @@ inline bool Inside(const D2D1_RECT_F &r, float x, float y) {
     return x >= r.left && x < r.right && y >= r.top && y < r.bottom;
 }
 
+struct OleDrag;
+struct DropHandler;
+struct DropEvent;
+enum class DropAction : DWORD;
+
 struct Widget {
     Widget() = default;
     virtual ~Widget() {}
@@ -85,6 +90,13 @@ struct Widget {
 
     // Call during OnPress to offer an in-process drag for this press.
     bool ArmDrag(LocalDrag drag);
+    // From a left-mouse OnPress, claim this gesture for Windows OLE drag and drop.
+    bool ArmOleDrag(OleDrag drag);
+    void SetDropHandler(DropHandler handler);
+    virtual bool AcceptsDrops() const;
+    virtual DropAction OnDropOver(const DropEvent &event);
+    virtual void OnDropHoverChanged(bool inside);
+    virtual bool OnDrop(const DropEvent &event, DropAction action);
     virtual std::optional<LocalDrop> QueryDrop(const LocalDrag &, const DragPosition &) { return {}; }
 
     // What arranges the children of this node. Null, and they keep the rectangles they were given,
@@ -537,6 +549,7 @@ struct Widget {
     int uid = 0;
 
 private:
+    std::shared_ptr<DropHandler> dropHandler_;
     static int NextUid() {
         static int next = 0;
         return ++next;

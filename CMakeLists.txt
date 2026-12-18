@@ -55,7 +55,7 @@ target_compile_definitions(micula INTERFACE WINVER=0x0A00 _WIN32_WINNT=0x0A00)
 # library for it, and a load-time dependency on an export is what frameclock::Resolve exists to
 # avoid in the first place.
 target_link_libraries(micula INTERFACE
-    d2d1 d3d11 dxgi dcomp dwrite dwmapi imm32 windowscodecs user32 gdi32 ole32 oleaut32 advapi32)
+    d2d1 d3d11 dxgi dcomp dwrite dwmapi imm32 windowscodecs user32 gdi32 ole32 oleaut32 advapi32 shell32)
 
 option(MICULA_BUILD_EXAMPLES "Build the examples" ${PROJECT_IS_TOP_LEVEL})
 # Draw what the layouts worked out, over the pages in the examples: the rectangle each widget was
@@ -162,6 +162,9 @@ if(MICULA_BUILD_TESTS)
     add_executable(micula-drop-down-test tests/drop_down.cpp)
     target_link_libraries(micula-drop-down-test PRIVATE micula::micula)
     add_test(NAME micula-drop-down COMMAND micula-drop-down-test)
+    add_executable(micula-drag-drop-test tests/drag_drop.cpp)
+    target_link_libraries(micula-drag-drop-test PRIVATE micula::micula)
+    add_test(NAME micula-drag-drop COMMAND micula-drag-drop-test)
     add_executable(micula-image-view-test tests/image_view.cpp)
     target_link_libraries(micula-image-view-test PRIVATE micula::micula)
     add_test(NAME micula-image-view COMMAND micula-image-view-test)

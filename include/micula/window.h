@@ -67,6 +67,7 @@
 #include "glyphs.h"                  // `Glyph`, the code point the painter's icon overloads take
 #include "view.h"                   // the root widget a page builds into, and what a card puts a control in
 #include "widget.h"                 // the tree: Widget, Layout, Spec -- see docs/layout.md
+#include "drag_drop.h"
 
 #include <d2d1_1.h>
 
@@ -96,6 +97,7 @@
 #include <string>
 #include <vector>
 #include <tuple>
+#include <utility>
 #include <limits>
 #include <wrl/client.h>
 
@@ -1055,6 +1057,7 @@ struct Surface {
     unsigned handledMouseButtons = 0;
     struct DragSession {
         LocalDrag source;
+        std::optional<OleDrag> ole;
         DragPosition position;
         std::unique_ptr<Overlay> overlay;
         std::unique_ptr<Overlay> feedbackOverlay;
@@ -1068,8 +1071,8 @@ struct Surface {
     std::uint64_t lastClickUid{};
     PointF lastClickPoint{};
     double lastClickTime{};
-    const DragPosition *DragState() const { return localDrag ? &localDrag->position : nullptr; }
-    const LocalDrag *DragSource() const { return localDrag ? &localDrag->source : nullptr; }
+    const DragPosition *DragState() const { return localDrag && !localDrag->ole ? &localDrag->position : nullptr; }
+    const LocalDrag *DragSource() const { return localDrag && !localDrag->ole ? &localDrag->source : nullptr; }
     const Widget *DragTarget() const {
         return localDrag && localDrag->position.target ? localDrag->target : nullptr;
     }
@@ -1585,7 +1588,15 @@ struct CaptionButton {
     float gapAfter = 0.0f;  // DIPs between this button and the next visible button.
 };
 
+namespace detail { class WindowDropTarget; }
+
 struct Window : Surface {
+    HRESULT EnableDropTarget(bool enable = true);
+private:
+    friend class detail::WindowDropTarget;
+    Microsoft::WRL::ComPtr<IDropTarget> dropTarget;
+    bool oleDragOver = false;
+public:
     // False on Windows 11 before 22H2, and on anything that refuses the attribute.
     // The page paints an opaque background instead of letting the material through.
     bool micaActive = false;
@@ -2461,7 +2472,7 @@ inline void Surface::Paint() {
     Painter p;
     p.rt = dc; p.br = brush; p.font = &fonts; p.pal = &pal;
     auto *lifted = LiftedWidget();
-    const auto drag = localDrag && localDrag->position.phase == DragPhase::Dragging ? localDrag : nullptr;
+    const auto drag = DragState() && localDrag->position.phase == DragPhase::Dragging ? localDrag : nullptr;
     const float opacity = drag && std::isfinite(drag->source.previewOpacity)
         ? std::clamp(drag->source.previewOpacity, 0.0f, 1.0f) : 1.0f;
     const bool onDesktop = drag && PresentDragOverlay(*drag, lifted, opacity);
@@ -3302,6 +3313,43 @@ inline RectF Surface::DrawnBox(const Widget *widget) const {
     return Rect(origin.x + box.left, origin.y + box.top, Width(box), Height(box));
 }
 
+inline bool Post(Window *w, std::function<void()> fn);
+
+inline void Widget::SetDropHandler(DropHandler handler) {
+    dropHandler_ = handler.drop ? std::make_shared<DropHandler>(std::move(handler)) : nullptr;
+}
+
+inline bool Widget::AcceptsDrops() const { return static_cast<bool>(dropHandler_); }
+
+inline DropAction Widget::OnDropOver(const DropEvent &event) {
+    const auto handler = dropHandler_;
+    if (handler && handler->chooseAction) return handler->chooseAction(event);
+    if (!handler) return event.proposed;
+    return !(event.keyState & MK_SHIFT) && AllowsDrop(event.allowed, DropAction::Copy)
+        ? DropAction::Copy : DropAction::None;
+}
+
+inline void Widget::OnDropHoverChanged(bool inside) {
+    const auto handler = dropHandler_;
+    if (handler && handler->hoverChanged) handler->hoverChanged(inside);
+}
+
+inline bool Widget::OnDrop(const DropEvent &event, DropAction action) {
+    const auto handler = dropHandler_;
+    return handler && handler->drop(event, action);
+}
+
+inline bool Widget::ArmOleDrag(OleDrag drag) {
+    auto *owner = surface();
+    if (!owner || !owner->AsWindow() || !drag.prepare || owner->capturing != Surface::Hand::Mouse
+        || owner->captureButton != MouseButton::Left) return false;
+    LocalDrag gesture;
+    gesture.threshold = drag.threshold;
+    if (!ArmDrag(std::move(gesture))) return false;
+    owner->localDrag->ole = std::move(drag);
+    return true;
+}
+
 inline bool Widget::ArmDrag(LocalDrag drag) {
     auto *w = surface();
     if (!w || w->capture != this || w->localDrag ||
@@ -3421,7 +3469,32 @@ inline bool Surface::UpdateLocalDrag(float x, float y, bool allowStart) {
         panning = nullptr;
         capture->OnPressCanceled();
         if (localDrag != session) return true;
+        if (session->ole) {
+            // OLE pumps messages. Finish the current pointer dispatch before entering it.
+            auto *window = AsWindow();
+            auto *widget = capture;
+            const auto uid = widget->uid;
+            if (!Post(window, [window, session, widget, uid] {
+                if (window->localDrag != session) return;
+                if (!window->DragWidgetAttached(widget)) {
+                    window->CancelCapture();
+                    return;
+                }
+                const auto &drag = *session->ole;
+                auto data = (GetKeyState(VK_LBUTTON) & 0x8000) ? drag.prepare() : std::nullopt;
+                if (window->localDrag != session) return;
+                window->CancelCapture();
+                if (!data || !window->alive || !window->DragWidgetAttached(widget)
+                    || widget->uid != uid) return;
+                const auto result = StartDrag(*data, drag.allowed, drag.preferred);
+                if (drag.onFinished && window->alive && window->DragWidgetAttached(widget)
+                    && widget->uid == uid) drag.onFinished(result);
+            })) CancelCapture();
+            Invalidate();
+            return true;
+        }
     }
+    if (session->ole) return true;
     const auto previous = position.target;
     const auto preview = position.preview;
     ResolveLocalDrop(x, y);
@@ -3866,7 +3939,7 @@ inline void Surface::ReleaseAt(Hand hand, MouseButton button) {
         if (!localDrag) return;
         const auto session = localDrag;
         session->finishing = true;
-        auto drop = ResolveLocalDrop(pointerX, pointerY);
+        auto drop = session->ole ? std::optional<LocalDrop>{} : ResolveLocalDrop(pointerX, pointerY);
         if (localDrag != session) return;
         const bool commit = drop && drop->commit;
         EndLocalDrag();
@@ -4858,7 +4931,182 @@ inline bool App::Drain() {
     return true;
 }
 
+namespace detail {
+
+class WindowDropTarget final : public DragComObject<IDropTarget> {
+public:
+    explicit WindowDropTarget(Window &window) : window_(&window) {}
+
+    void Detach(bool notify = true) {
+        if (notify) DetachData();
+        window_ = nullptr;
+        data_.Reset();
+    }
+
+    HRESULT STDMETHODCALLTYPE DragEnter(IDataObject *object, DWORD keys, POINTL point,
+                                         DWORD *effect) override {
+        if (!effect) return E_POINTER;
+        return Dispatch(effect, [&] {
+            Leave();
+            data_ = object;
+            preferred_ = DropDataView(object).PreferredAction();
+            Route(keys, point, *effect, false);
+        });
+    }
+    HRESULT STDMETHODCALLTYPE DragOver(DWORD keys, POINTL point, DWORD *effect) override {
+        if (!effect) return E_POINTER;
+        return Dispatch(effect, [&] { Route(keys, point, *effect, false); });
+    }
+    HRESULT STDMETHODCALLTYPE DragLeave() override {
+        return Dispatch(nullptr, [&] { DetachData(); });
+    }
+    HRESULT STDMETHODCALLTYPE Drop(IDataObject *object, DWORD keys, POINTL point,
+                                    DWORD *effect) override {
+        if (!effect) return E_POINTER;
+        return Dispatch(effect, [&] {
+            data_ = object;
+            Route(keys, point, *effect, true);
+            DetachData();
+        });
+    }
+
+private:
+    Window *window_;
+    Microsoft::WRL::ComPtr<IDataObject> data_;
+    DropAction preferred_ = DropAction::None;
+    std::optional<int> hovered_;
+
+    template<class Callback>
+    HRESULT Dispatch(DWORD *effect, Callback callback) {
+        Microsoft::WRL::ComPtr<IDropTarget> keepAlive(this);
+        if (!window_) {
+            if (effect) *effect = DROPEFFECT_NONE;
+            return S_OK;
+        }
+        Surface::Dispatch frame(window_);
+        try {
+            callback();
+            return S_OK;
+        } catch (...) {
+            if (effect) *effect = DROPEFFECT_NONE;
+            DetachData();
+            return E_FAIL;
+        }
+    }
+
+    void Leave() noexcept {
+        if (!window_) return;
+        auto uid = std::exchange(hovered_, std::nullopt);
+        if (!uid) return;
+        if (auto *widget = window_->FindUid(window_->content.get(), *uid)) {
+            try { widget->OnDropHoverChanged(false); }
+            catch (...) {} // Cleanup also runs on the COM error and window destruction paths.
+        }
+    }
+
+    void DetachData() {
+        Leave();
+        if (window_) {
+            window_->oleDragOver = false;
+            if (window_->hwnd) InvalidateRect(window_->hwnd, nullptr, FALSE);
+        }
+        data_.Reset();
+        preferred_ = DropAction::None;
+    }
+
+    void Route(DWORD keys, POINTL screen, DWORD &effect, bool dropping) {
+        const auto allowed = static_cast<DropAction>(std::exchange(effect, DROPEFFECT_NONE));
+        Window *window = window_;
+        Microsoft::WRL::ComPtr<IDataObject> object = data_;
+        if (!window || !object) return;
+        POINT point{screen.x, screen.y};
+        if (!ScreenToClient(window->hwnd, &point)) return;
+        RECT client{};
+        if (!GetClientRect(window->hwnd, &client) || !PtInRect(&client, point)) {
+            Leave();
+            if (window_ == window) Repaint();
+            return;
+        }
+        const float x = static_cast<float>(point.x) / window->scale();
+        const float y = static_cast<float>(point.y) / window->scale();
+        const bool insideContent = window->content && Inside(window->DrawnBox(window->content.get()), x, y);
+        Widget *widget = insideContent ? window->HitTest(x, y) : nullptr;
+        Layer *modal = window->TopLayer();
+        if (!widget && insideContent && !modal && !window->LeavingLayer())
+            widget = window->content.get();
+        const DropDataView data(object.Get());
+        const auto proposed = ProposedDrop(allowed, preferred_, keys);
+        for (; widget && (!modal || modal->Holds(widget)); widget = widget->parent) {
+            if (!window->DragWidgetAttached(widget) || !widget->AcceptsDrops()) continue;
+            const int uid = widget->uid;
+            auto event = DropEvent{data, window->LocalPoint(widget, x, y), allowed, proposed, keys};
+            const auto action = widget->OnDropOver(event);
+            if (window_ != window) return;
+            if (window->FindUid(window->content.get(), uid) != widget) break;
+            if (!AllowsDrop(allowed, action)) continue;
+            if (hovered_ != uid) {
+                Leave();
+                if (window_ != window || window->FindUid(window->content.get(), uid) != widget)
+                    return;
+                if (!dropping) {
+                    hovered_ = uid;
+                    widget->OnDropHoverChanged(true);
+                }
+            }
+            if (window_ != window) return;
+            if (dropping) {
+                Leave();
+                if (window_ != window || window->FindUid(window->content.get(), uid) != widget)
+                    return;
+                if (widget->OnDrop(event, action)) effect = static_cast<DWORD>(action);
+            } else if (window->FindUid(window->content.get(), uid) == widget) {
+                effect = static_cast<DWORD>(action);
+            }
+            if (window_ == window) Repaint();
+            return;
+        }
+        Leave();
+        if (window_ == window) Repaint();
+    }
+
+    void Repaint() {
+        window_->oleDragOver = true;
+        if (window_->hwnd) InvalidateRect(window_->hwnd, nullptr, FALSE);
+    }
+};
+
+}  // namespace detail
+
+inline HRESULT Window::EnableDropTarget(bool enable) {
+    if (enable) {
+        if (dropTarget) return S_FALSE;
+        if (!alive || !hwnd || !IsWindow(hwnd)) return DRAGDROP_E_INVALIDHWND;
+        if (!OnUiThread()) return RPC_E_WRONG_THREAD;
+        const HRESULT ole = detail::EnsureOleForDrag();
+        if (FAILED(ole)) return ole;
+        auto *receiver = new (std::nothrow) detail::WindowDropTarget(*this);
+        if (!receiver) return E_OUTOFMEMORY;
+        Microsoft::WRL::ComPtr<IDropTarget> owner;
+        owner.Attach(receiver);
+        const HRESULT status = RegisterDragDrop(hwnd, receiver);
+        if (SUCCEEDED(status)) dropTarget = std::move(owner);
+        return status;
+    }
+    if (!dropTarget) return S_FALSE;
+    if (!OnUiThread()) return RPC_E_WRONG_THREAD;
+    Surface::Dispatch frame(this);
+    auto receiver = std::move(dropTarget);
+    const HRESULT status = RevokeDragDrop(hwnd);
+    static_cast<detail::WindowDropTarget *>(receiver.Get())->Detach();
+    return status;
+}
+
 inline Window::~Window() {
+    if (dropTarget) {
+        static_cast<detail::WindowDropTarget *>(dropTarget.Get())->Detach(false);
+        RevokeDragDrop(hwnd);
+        dropTarget.Reset();
+    }
     // A window that dies while it is still in an app takes itself out of it: the app holds bare
     // pointers, and this may be the last thing that happens to either of them.
     if (app) app->Remove(*this);
@@ -6512,7 +6760,7 @@ inline LRESULT CALLBACK Window::Proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         // to happen or the window shows the size it had when the drag started.
         PAINTSTRUCT ps;
         BeginPaint(h, &ps);
-        if (!self->animOn || self->inSizeMove) self->Paint();
+        if (!self->animOn || self->inSizeMove || self->oleDragOver) self->Paint();
         EndPaint(h, &ps);
         return 0;
     }
@@ -6837,12 +7085,13 @@ inline LRESULT CALLBACK Window::Proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     case WM_ERASEBKGND:
         return 1;   // every pixel comes from the composition surface
     case WM_DESTROY:
+        self->alive = false;
+        self->EnableDropTarget(false);
         // Before it stops being a window: the deferred calls that never arrived are freed
         // here. See DrainInvokes.
         for (const auto &entry : self->shortcuts) UnregisterHotKey(h, entry.first);
         self->shortcuts.clear();
         DrainInvokes(h);
-        self->alive = false;
         // The device, the fonts and the Write factory are this window's own and go with it. The
         // tail of Run() does this for the windows that are still there when the loop ends, and that
         // is the *other* way out: a window closed while the app carries on is destroyed here and
