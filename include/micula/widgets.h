@@ -57,6 +57,7 @@
 #include "page_host.h"
 #include "progress_bar.h"
 #include "progress_ring.h"
+#include "rich_label.h"
 #include "scroll_view.h"
 #include "segmented.h"
 #include "tab_strip.h"

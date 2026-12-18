@@ -18,12 +18,35 @@ Callbacks may call `Layout()`, except `Slider::onChange` during a drag (see
 | [Slider](#slider) | 32 | `value` | `onChange(float)`, `onCommit(float)` |
 | [DropDown](#dropdown) | 32 | `selected` | `onChange(int)` |
 | [TextBox](#textbox) | 32, or `lines` of them | `text` | `onChange(text)`, `onCommit(text)` |
+| [RichLabel](#richlabel) (Windows) | Fits formatted text | `text` | |
 | [ProgressBar](#progressbar) | any | `value` | |
 | [ProgressRing](#progressring) | any, square | `value` | |
 | [ScrollBar](#scrollbar) | 12 wide | `value` | `onScroll(to, glide)` |
 | [ImageView](image-view.md) (Windows) | Set by the caller | Image source | |
 
 Heights are DIPs. The control height is `metric::kControlH`.
+
+## Label alignment
+
+`Label` and `RichLabel` support `TextAlign::Left` (the default),
+`TextAlign::Center`, and `TextAlign::Right`. Call `SetAlign` to align the text
+within the widget's assigned rectangle. Give a single-line label extra width
+in the layout to make the alignment visible. For a wrapped label, each line
+is aligned within the rectangle.
+
+## RichLabel
+
+Include `micula/rich_label.h`. A `RichLabel` has the same text, role, wrapping,
+secondary color, and pointer behavior as a `Label`. Call `SetRuns` to set a font,
+color, or underline on any range, and pass an empty vector to clear the formatting.
+The runs use the same UTF-16 offsets as [TextBox](#textbox). When replacing the text
+with `SetText`, update its runs if the ranges have moved.
+
+```cpp
+auto *label = Add(new micula::RichLabel(L"Status: Ready"));
+label->SetRuns({{8, 5, micula::Font::Make(L"Segoe UI", 14.0f, DWRITE_FONT_WEIGHT_BOLD),
+                 true, D2D1::ColorF(0x168553)}});
+```
 
 ## Button
 
@@ -585,6 +608,8 @@ TextBox();
 | `size_t caret` | Where the caret is, as an index into `text`. |
 | `size_t anchor` | The other end of the selection, equal to `caret` when nothing is selected. |
 | `std::wstring placeholder` | Shown in the disabled text color while the field is empty. |
+| `bool plainText` / `SetPlainText(bool)` | Removes the background, border, accent underline and text padding. The parent still controls the field's bounds. Use the setter to change the mode after adding the field. |
+| `bool showCaret` / `SetShowCaret(bool)` | True by default. Set false to hide the insertion caret while keeping the insertion position, selection, editing and IME behavior. |
 | `bool pathField` | For file system paths: pasting also removes surrounding quotes, as added by Explorer's Copy as path, and trailing spaces. |
 | `bool showAccentUnderline` | True by default. False leaves the field the bottom edge it has at rest when it takes the focus, instead of the accent line a focused field draws there. For a field that shows a log or a value rather than being worked in. |
 | `bool showClearButton` | Asks for a button at the field's right-hand edge that empties it. `clearLabel` is the word a screen reader is told it is, "Clear" by default, and `clearButton` is the widget, so a page can reach it. |
