@@ -327,52 +327,5 @@ In `micula/theme.h`.
 
 ## Images (Windows)
 
-Add a static image to a layout with `ImageView`:
-
-```cpp
-auto *preview = page->Add(new micula::ImageView(L"preview.png", 240.0f, 135.0f, 512));
-preview->SetSource(L"another.png");
-```
-
-The width and height are in DIPs. The image fits inside the arranged rectangle
-at its original aspect ratio. The optional fourth and fifth arguments limit
-decoded width and height in pixels. Zero leaves that axis unconstrained.
-A missing or unreadable file leaves the rectangle empty. Animated files display
-their first frame.
-
-Each Windows surface holds up to 128 image entries by default, including failed
-file loads. `SetImageCacheLimit(n)` adjusts the entry limit (minimum one) and
-evicts the least recently used entries first. Use both decode limits to bound
-thumbnail dimensions. `InvalidateImage(path)` drops all cached sizes for that
-exact path. Call it on the UI thread after replacing a file or to retry a failed
-load. A bitmap returned by `Surface::Image` is borrowed until eviction,
-invalidation, or device release.
-
-For a scrolling gallery, create an `ImageView` with an empty path. On a worker
-thread with COM initialized, call `DecodeImage(path, maxWidth, maxHeight)`.
-Post the resulting `shared_ptr<const ImagePixels>` to the UI thread and pass it
-to `view->SetPixels(pixels)`. The application owns scheduling, cancellation,
-and checking that the result still matches the current item and file version.
-Use `SetPixels(nullptr)` to clear a recycled view while its next request runs.
-Applications can also provide their own immutable, tightly packed,
-premultiplied BGRA8 pixels. The first paint can still pay for a Direct2D upload.
-To upload ahead of paint, call `Surface::Image(pixels)` on the UI thread once
-its context exists. The surface cache retains submitted pixels while their
-entries are resident. An ImageView also retains its current pixels so it can
-re-upload them after device recreation without reading the file again.
-
-### Preparing images before paint
-
-`Surface::Image` requires a drawing context. The context is normally created
-lazily on the first paint and remains available between frames until graphics
-resources are released. On the UI thread after `Window::Create`, call
-`PrepareImage(path, maxWidth, maxHeight)` to initialize the context and warm
-the same cache before the first frame. This call decodes and uploads
-synchronously. For large batches, decode on workers and spread UI uploads
-over multiple batches.
-
-Read `LastImageResult()` immediately after a null result to distinguish an
-unavailable context (`E_PENDING`), invalid input (`E_INVALIDARG`), a WIC
-decode miss (reported as `WINCODEC_ERR_BADIMAGE`), or the HRESULT returned by
-Direct2D bitmap creation. Direct2D upload failures leave the cache untouched
-and can be retried without calling `InvalidateImage`.
+See [ImageView and image resources](image-view.md) for bitmap decoding, caching,
+and use in custom controls.

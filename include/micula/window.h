@@ -879,6 +879,12 @@ struct ImagePixels {
 // Requires COM on the calling thread. No window or graphics device is needed.
 inline std::shared_ptr<const ImagePixels> DecodeImage(
     const std::wstring &path, UINT maxW = 0, UINT maxH = 0);
+// The encoded bytes must remain valid and unchanged until this call returns.
+inline std::shared_ptr<const ImagePixels> DecodeImageFromMemory(
+    const void *data, std::size_t size, UINT maxW = 0, UINT maxH = 0);
+// Reads an RCDATA resource by numeric ID. A null module means the current EXE.
+inline std::shared_ptr<const ImagePixels> DecodeImageResource(
+    HMODULE module, UINT resourceId, UINT maxW = 0, UINT maxH = 0);
 
 // The window used to walk its *widgets* instead and ask each one `OnTimer(id)`, which required
 // any owner to be in that list: a scroll bar inside a drop-down is not, so its timers arrived
@@ -2579,21 +2585,21 @@ inline void Window::EnsureIconBitmap() {
     wic->Release();
 }
 
-inline std::shared_ptr<const ImagePixels> DecodeImage(
-    const std::wstring &path, UINT maxW, UINT maxH) {
+namespace detail {
+
+inline HRESULT CreateImageFactory(IWICImagingFactory **factory) {
+    return CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+                            IID_PPV_ARGS(factory));
+}
+
+inline std::shared_ptr<const ImagePixels> DecodeImageFrame(
+    IWICImagingFactory *factory, IWICBitmapDecoder *decoder, UINT maxW, UINT maxH) {
     using Microsoft::WRL::ComPtr;
-    ComPtr<IWICImagingFactory> factory;
-    ComPtr<IWICBitmapDecoder> decoder;
     ComPtr<IWICBitmapFrameDecode> frame;
     ComPtr<IWICBitmapScaler> scaler;
     ComPtr<IWICFormatConverter> converter;
     UINT width = 0, height = 0;
-    if (path.empty() ||
-        FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
-                                IID_PPV_ARGS(factory.GetAddressOf()))) ||
-        FAILED(factory->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ,
-                                                   WICDecodeMetadataCacheOnDemand, &decoder)) ||
-        FAILED(decoder->GetFrame(0, &frame)) ||
+    if (FAILED(decoder->GetFrame(0, &frame)) ||
         FAILED(frame->GetSize(&width, &height)) || !width || !height)
         return {};
 
@@ -2627,6 +2633,49 @@ inline std::shared_ptr<const ImagePixels> DecodeImage(
     if (FAILED(converter->CopyPixels(nullptr, stride, stride * h, pixels->bytes.data())))
         return {};
     return pixels;
+}
+
+}  // namespace detail
+
+inline std::shared_ptr<const ImagePixels> DecodeImage(
+    const std::wstring &path, UINT maxW, UINT maxH) {
+    using Microsoft::WRL::ComPtr;
+    ComPtr<IWICImagingFactory> factory;
+    ComPtr<IWICBitmapDecoder> decoder;
+    if (path.empty() || FAILED(detail::CreateImageFactory(factory.GetAddressOf())) ||
+        FAILED(factory->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ,
+                                                   WICDecodeMetadataCacheOnDemand, &decoder)))
+        return {};
+    return detail::DecodeImageFrame(factory.Get(), decoder.Get(), maxW, maxH);
+}
+
+inline std::shared_ptr<const ImagePixels> DecodeImageFromMemory(
+    const void *data, std::size_t size, UINT maxW, UINT maxH) {
+    if (!data || !size || size > (std::numeric_limits<DWORD>::max)()) return {};
+    using Microsoft::WRL::ComPtr;
+    ComPtr<IWICImagingFactory> factory;
+    ComPtr<IWICStream> stream;
+    ComPtr<IWICBitmapDecoder> decoder;
+    // WIC takes a mutable pointer for its stream API. The decoder reads the buffer.
+    auto *bytes = const_cast<BYTE *>(static_cast<const BYTE *>(data));
+    if (FAILED(detail::CreateImageFactory(factory.GetAddressOf())) ||
+        FAILED(factory->CreateStream(&stream)) ||
+        FAILED(stream->InitializeFromMemory(bytes, static_cast<DWORD>(size))) ||
+        FAILED(factory->CreateDecoderFromStream(stream.Get(), nullptr,
+                                                WICDecodeMetadataCacheOnDemand, &decoder)))
+        return {};
+    return detail::DecodeImageFrame(factory.Get(), decoder.Get(), maxW, maxH);
+}
+
+inline std::shared_ptr<const ImagePixels> DecodeImageResource(
+    HMODULE module, UINT resourceId, UINT maxW, UINT maxH) {
+    if (!resourceId || resourceId > 0xffff) return {};
+    const HRSRC resource = FindResourceW(module, MAKEINTRESOURCEW(resourceId),
+                                         RT_RCDATA);
+    if (!resource) return {};
+    const DWORD size = SizeofResource(module, resource);
+    const HGLOBAL loaded = LoadResource(module, resource);
+    return loaded ? DecodeImageFromMemory(LockResource(loaded), size, maxW, maxH) : nullptr;
 }
 
 inline void Surface::TrimImageCache(std::size_t limit) {

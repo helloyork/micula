@@ -5,6 +5,7 @@
 | [Window](window.md) | `Window`: creating a window, page callbacks, input, scrolling |
 | [Layout](layout.md) | `Widget`, the tree, layouts, scrolling, motion |
 | [Controls](controls.md) | The controls |
+| [ImageView](image-view.md) | File images, embedded resources, decoding, and caching |
 | [Custom controls](widget.md) | `Widget`, the base class of every control |
 | [Drawing](drawing.md) | `Painter`, palette, fonts, metrics, icons, animation helpers |
 | [Local drag and drop](local-drag.md) | Same-window drag sessions, inventory slots and sortable cards |

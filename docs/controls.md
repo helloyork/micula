@@ -21,6 +21,7 @@ Callbacks may call `Layout()`, except `Slider::onChange` during a drag (see
 | [ProgressBar](#progressbar) | any | `value` | |
 | [ProgressRing](#progressring) | any, square | `value` | |
 | [ScrollBar](#scrollbar) | 12 wide | `value` | `onScroll(to, glide)` |
+| [ImageView](image-view.md) (Windows) | Set by the caller | Image source | |
 
 Heights are DIPs. The control height is `metric::kControlH`.
 

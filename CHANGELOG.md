@@ -48,6 +48,7 @@ library can be: a minor version may break.
 - Windows surfaces can preload file images before the first paint with
   `PrepareImage` and inspect image load results with `LastImageResult`,
   including the original HRESULT when Direct2D bitmap creation fails.
+- Windows images can be decoded from an in-memory buffer or an embedded RCDATA resource.
 
 - Windows title bar buttons can be reordered, hidden, or customized with glyphs
   and click callbacks. Buttons can show an animated accent highlight for checked

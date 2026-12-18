@@ -115,7 +115,8 @@ rebuilt as it scrolls. `examples/gallery` does this.
 
 - [Overview](docs/README.md): headers and core concepts
 - [Window](docs/window.md): creating a window, page callbacks, input, scrolling
-- [Controls](docs/controls.md): the nine controls
+- [Controls](docs/controls.md)
+- [ImageView](docs/image-view.md) covers image display, embedded resources, and caching
 - [Custom controls](docs/widget.md): writing a control of your own
 - [Drawing](docs/drawing.md): painter, palette, fonts, icons, animation
 - [Layout](docs/layout.md): the retained object tree a page is arranged by, and the migration that
