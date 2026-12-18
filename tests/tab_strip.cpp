@@ -331,6 +331,23 @@ int main() {
         }
         CHECK(w.CaptionHeight() == (page ? 32.f : 48.f));
     }
+    CHECK(nav->Select(1));
+    w.Tick(motion::kFast);
+    CHECK(w.HitTest(100,40) != pane);
+    pane->hover = true;
+    w.Tick(motion::kFast);
+    CHECK(w.HitTest(100,40) == pane);
+    CHECK(w.HitTest(100,31) != pane);
+    CHECK(w.HitTest(pane->openW + 1,40) != pane);
+    CHECK(nav->Select(0));
+    for (int frame=0; frame<8; ++frame) {
+        w.Tick(0.016f);
+        CHECK(SameRect(w.DrawnBox(pane),rail));
+        CHECK(w.HitTest(100,w.CaptionHeight()+1) == pane);
+        CHECK(w.HitTest(100,w.CaptionHeight()-1) != pane);
+    }
+    pane->hover = false;
+    w.Tick(motion::kFast);
     nav->SetTabLayout(CaptionTabLayout::Fixed);
     w.Tick(motion::kFast);
     CHECK(nav->Select(1));

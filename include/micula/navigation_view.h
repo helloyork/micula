@@ -296,6 +296,7 @@ inline void NavigationView::Place(const D2D1_RECT_F &box) {
         ? (std::max)(0.f,tabCaptionHeight_ - surface()->AsWindow()->CaptionHeight()) : 0.f;
     content->rect = { box.left + taken, box.top + row, box.right, box.bottom };
     pane->rect = { box.left, box.top + reserve, box.left + paneW, box.bottom };
+    pane->overlayInset_ = reserve;
     // A pushing pane's page follows it exactly, frame by frame, and so does the pane's own rectangle:
     // the width the pane animates is *inside* its box, and a box gliding toward the width it will
     // have is a page and a pane that agree a frame late. With the pane covering, the page's box does

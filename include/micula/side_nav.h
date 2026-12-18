@@ -695,7 +695,8 @@ struct SideNav : Widget {
     // both, until something else in the window happened to animate.
     bool Covers(float x, float y) const override {
         const float right = rect.left + (std::max)(Width(), ButtonRoom());
-        return x >= rect.left && x < right && y >= rect.top && y < rect.bottom;
+        const float top = OverlayWidth() > 0.f ? OverlayTop() : rect.top;
+        return x >= rect.left && x < right && y >= top && y < rect.bottom;
     }
 
     // --- what the page calls -------------------------------------------------------
@@ -1034,7 +1035,7 @@ struct SideNav : Widget {
         const float w    = Width();
         const float frac = wide.value;
         const D2D1_RECT_F band = Band();
-        const D2D1_RECT_F box = { rect.left, rect.top, rect.left + w, rect.bottom };
+        const D2D1_RECT_F box = { rect.left, OverlayTop(), rect.left + w, rect.bottom };
         // How far the pane has grown past the room the page left for it, which is exactly how
         // far it is over the page -- and *only a pane that covers the page is over it at all*:
         // one that pushes is part of the layout, and the page's room is the width it asked for.
@@ -1045,7 +1046,7 @@ struct SideNav : Widget {
         // half of the animation was painted with a flyout's fill and a shadow around it: a pane
         // that pushes appearing as an overlay for as long as it takes to leave. None of it is
         // drawn for one that pushes, so both directions are the same pane on the same backdrop.
-        const float overlap = Pushes() ? 0.0f : w - Reserved();
+        const float overlap = OverlayWidth();
         // The page behind the pane goes down, which is what makes the pane read as being over it rather
         // than beside it. Drawn from the pane's edge to the page's own, and outside this control's
         // rectangle on purpose: a click on it lands on the page, which is one of the things that
@@ -1063,10 +1064,10 @@ struct SideNav : Widget {
         if (dim.value > 0.0f) {
             const float edge = VisibleArea().right;
             if (edge > box.right)
-                p.Fill({ box.right, rect.top, edge, rect.bottom },
+                p.Fill({ box.right, box.top, edge, box.bottom },
                        Fade(Rgb(0x000000, 0.14f), dim.value));
         }
-        if (overlap > 0.5f) {
+        if (overlap > 0.f) {
             const float solid = (std::min)(1.0f, overlap / 24.0f);
             // A pane is a straight edge over the page, and what makes it read as a panel rather
             // than as a stripe of paint is the falloff beside it: the same stacked-rectangles
@@ -1215,6 +1216,16 @@ struct SideNav : Widget {
     }
 
 private:
+    friend struct NavigationView;
+    // A dynamic caption reserves space above the rail. Only the overlay
+    // extends into that space, leaving the toggle and rows in place.
+    float overlayInset_ = 0.f;
+    float OverlayTop() const { return rect.top - overlayInset_; }
+    float OverlayWidth() const {
+        const float overlap = Pushes() ? 0.f : Width() - Reserved();
+        return overlap > 0.5f ? overlap : 0.f;
+    }
+
     // Where the mark belongs: the top of the row that is chosen, where that row is drawn this
     // frame. The rows move under it, so this is a question for every frame and not a fact to keep.
     float MarkY() const { return TopOf((float)selected); }
