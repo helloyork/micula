@@ -93,8 +93,9 @@ struct TabsDemo : Window {
         SetLayout(column);
         nav = Add(new NavigationView);
         nav->pane->openW = 196;
-        nav->pane->open = true;
+        nav->pane->open = false;
         nav->pane->style = PaneStyle::Peek;
+        nav->pane->useWindowBackdrop = true;
         pages = nav->AddPage({glyph::kHome,L"主页"},new PageHost);
         auto *edit = nav->AddPage({glyph::kEdit,L"编辑"},new View);
         edit->SetLayout(new StackLayout);
@@ -175,7 +176,10 @@ struct TabsDemo : Window {
         filter->onSelectionChanged(0);
         Open(L"下载", glyph::kDownload);
         Open(L"文档", glyph::kDocument);
-        auto *settings = Open(L"标签设置",glyph::kSettings,false);
+        auto *settings = pages->AddPage(new ScrollView);
+        settings->Add(new Heading(L"标签设置"));
+        const int settingsIndex = tabs->AddTab(L"标签设置",glyph::kSettings,false);
+        views.insert(views.begin()+settingsIndex,Entry{settings,nullptr,nullptr});
         tabs->fixedSuffix = 1;
         tabs->fixedIconOnly = true;
         tabs->keepFixedVisible = true;
@@ -199,6 +203,16 @@ struct TabsDemo : Window {
             ->Set(new Segmented({L"推开",L"悬停展开"},1,[this](int mode) {
                 nav->pane->style = mode ? PaneStyle::Peek : PaneStyle::Toggle;
                 nav->InvalidateLayout();
+                Invalidate();
+            }));
+        settings->Add(new Card(L"侧栏沿用窗口背景",L"收起侧栏后悬停展开，比较窗口材质和纯色背景。"))
+            ->Set(new ToggleSwitch(L"",true,[this](bool enabled) {
+                nav->pane->useWindowBackdrop = enabled;
+                Invalidate();
+            }));
+        settings->Add(new Card(L"压暗页面",L"侧栏悬停展开时压暗右侧页面。"))
+            ->Set(new ToggleSwitch(L"",false,[this](bool dim) {
+                nav->pane->scrim = dim;
                 Invalidate();
             }));
         tabs->Select(0);

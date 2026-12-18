@@ -11,6 +11,106 @@ struct TestWindow : Window {
     const wchar_t *Title() const override { return L"Tabs"; }
 };
 
+// Paint over a red page. The area above the toggle should match the window
+// backdrop, while the caption and page outside the overlay stay untouched.
+static void CheckPeekBackdrop(Window &w, NavigationView &nav, TabStrip &bar) {
+    auto &pane = *nav.pane;
+    using Microsoft::WRL::ComPtr;
+    ComPtr<ID2D1DeviceContext> dc;
+    CHECK(SUCCEEDED(Device().d2dDevice->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE,&dc)));
+    ComPtr<ID2D1SolidColorBrush> brush;
+    CHECK(SUCCEEDED(dc->CreateSolidColorBrush(Rgb(0),&brush)));
+    Painter p{dc.Get(),brush.Get(),&w.fonts,&w.pal};
+    const auto size = D2D1::SizeU(256,96);
+    auto props = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET,
+        D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_PREMULTIPLIED));
+    ComPtr<ID2D1Bitmap1> target, read;
+    CHECK(SUCCEEDED(dc->CreateBitmap(size,nullptr,0,&props,&target)));
+    props.bitmapOptions = D2D1_BITMAP_OPTIONS_CPU_READ | D2D1_BITMAP_OPTIONS_CANNOT_DRAW;
+    CHECK(SUCCEEDED(dc->CreateBitmap(size,nullptr,0,&props,&read)));
+    const bool original = w.micaActive;
+    pane.useWindowBackdrop = true;
+    auto paint = [&](bool scene, auto check) {
+        dc->SetTarget(target.Get());
+        dc->BeginDraw();
+        dc->SetTransform(D2D1::Matrix3x2F::Identity());
+        if (scene) {
+            dc->Clear(w.Backdrop());
+            PaintTree(p,w.content.get(),0,0);
+        } else {
+            dc->Clear(Rgb(0xFF0000));
+            dc->SetTransform(D2D1::Matrix3x2F::Translation(0,32));
+            pane.Paint(p);
+        }
+        CHECK(SUCCEEDED(dc->EndDraw()));
+        dc->SetTarget(nullptr);
+        CHECK(SUCCEEDED(read->CopyFromBitmap(nullptr,target.Get(),nullptr)));
+        D2D1_MAPPED_RECT pixels{};
+        CHECK(SUCCEEDED(read->Map(D2D1_MAP_OPTIONS_READ,&pixels)));
+        check([&](int x,int y) { return pixels.bits + y*pixels.pitch + x*4; });
+        read->Unmap();
+    };
+    for (bool mica : {false,true}) {
+        w.micaActive = mica;
+        paint(false,[&](auto pixel) {
+            CHECK(pixel(100,40)[3] == (mica ? 0 : 255));
+            CHECK(pixel(100,40)[1] == std::lround(w.Backdrop().g*255));
+            CHECK(pixel(100,31)[2] == 255 && pixel(220,40)[2] == 255);
+        });
+    }
+    int unshaded = 0;
+    for (bool dim : {false,true}) {
+        pane.scrim = dim;
+        pane.hover = true;
+        w.Tick(motion::kNormal);
+        CHECK(pane.Width() == pane.openW);
+        paint(true,[&](auto pixel) {
+            CHECK(pixel(196,32)[3] == 0); // outside the rounded corner
+            CHECK(pixel(100,40)[3] == 0); // pane
+            CHECK(pixel(220,31)[3] == 0); // caption
+            if (!dim) unshaded = pixel(220,40)[3];
+            else CHECK(unshaded > 0 && pixel(220,40)[3] > unshaded);
+        });
+    }
+    CHECK(nav.Select(0));
+    bar.Select(0);
+    w.Tick(motion::kNormal); // caption resize refreshes hover from the real cursor
+    pane.hover = true;
+    w.Tick(motion::kNormal);
+    CHECK(pane.Width() == pane.openW);
+    const RectF page = w.DrawnBox(nav.content), strip = w.DrawnBox(&bar);
+    CHECK(w.HitTest(100,32) == &bar && w.HitTest(215,32) == &bar);
+    paint(true,[&](auto pixel) {
+        // Only the portion above the pane has a bottom stroke.
+        CHECK(pixel(100,47)[3] > pixel(215,47)[3]);
+        CHECK(pixel(215,47)[3] == pixel(215,46)[3]);
+    });
+    bar.fixedPrefix = 1;
+    bar.fixedIconOnly = true;
+    w.ArrangeTree();
+    paint(true,[&](auto pixel) {
+        CHECK(pixel(90,47)[3] > pixel(90,46)[3]);
+        CHECK(pixel(196,48)[3] == 0);
+    });
+    pane.hover = false;
+    for (int frame=0; frame<16; ++frame) {
+        w.Tick(0.016f);
+        CHECK(SameRect(page,w.DrawnBox(nav.content)) && SameRect(strip,w.DrawnBox(&bar)));
+    }
+    CHECK(pane.dim.value == 0.f);
+    paint(true,[&](auto pixel) { CHECK(pixel(90,47)[3] == pixel(90,46)[3]); });
+    bar.fixedPrefix = 0;
+    bar.fixedIconOnly = false;
+    bar.Select(1);
+    CHECK(nav.Select(1));
+    w.Tick(motion::kNormal);
+    pane.hover = true;
+    pane.scrim = false;
+    w.Tick(motion::kNormal);
+    pane.useWindowBackdrop = false;
+    w.micaActive = original;
+}
+
 int main() {
     Animations(true);
     TabStrip strip;
@@ -337,6 +437,7 @@ int main() {
     pane->hover = true;
     w.Tick(motion::kFast);
     CHECK(w.HitTest(100,40) == pane);
+    CheckPeekBackdrop(w,*nav,*bar);
     CHECK(w.HitTest(100,31) != pane);
     CHECK(w.HitTest(pane->openW + 1,40) != pane);
     CHECK(nav->Select(0));

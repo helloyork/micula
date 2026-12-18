@@ -229,20 +229,29 @@ inline NavigationView::NavigationView() {
 }
 
 inline void NavigationView::Paint(const Painter &p) {
+    pane->overlayRadius_ = 0;
+    pane->overlayPageTop_ = pane->OverlayTop();
     if (!pageSurface || !content) return;
+    // Move only the painted outline. The viewport and its children keep
+    // their layout, scroll position and input coordinates throughout a peek.
+    const auto &r = content->rect;
+    auto page = Rect(rect.left+r.left,rect.top+r.top,Width(r),Height(r));
+    page.left += pane->BackdropOverlap();
+    if (page.left >= page.right) return;
+    pane->overlayPageTop_ = r.top;
     if (auto *tabs = CaptionTabs(); tabs && tabs->visible) {
         const auto box = surface()->DrawnBox(this);
         if (std::fabs(box.top + content->rect.top - tabs->rect.bottom) < 0.01f) {
-            const auto &r = content->rect;
-            const auto page = Rect(rect.left+r.left,rect.top+r.top,Width(r),Height(r));
-            tabs->PaintPagePanel(p,page,rect.left+tabs->rect.left-box.left,edge::kTop | edge::kLeft);
+            pane->overlayRadius_ = tabs->PaintJoinedPanel(p,page,rect.left+tabs->rect.left-box.left,
+                                                         edge::kTop | edge::kLeft);
             return;
         }
     }
     // Behind the page and not around it: the layer *is* the page area's box, so what a page draws on it
     // starts at the frame's own edge. This node is painted before its children -- see PaintTree -- and
     // the pane is the last of them, so a pane over the page is over this too.
-    p.Panel(content->rect, Corners(metric::kRadiusCard, 0.0f, 0.0f, 0.0f), p.pal->layerBg,
+    pane->overlayRadius_ = metric::kRadiusCard;
+    p.Panel(page, Corners(metric::kRadiusCard, 0.0f, 0.0f, 0.0f), p.pal->layerBg,
             p.pal->cardStroke, edge::kTop | edge::kLeft);
 }
 
@@ -317,6 +326,8 @@ inline void NavigationView::Place(const D2D1_RECT_F &box) {
         const float origin = surface()->DrawnBox(this).left;
         const float left = origin + content->rect.left + inset;
         tabs->coveredUntil_ = below && !pushes ? origin + pane->rect.left + pane->Width() : left;
+        tabs->detachedUntil_ = !below && pageSurface && pane->BackdropOverlap() > 0
+            ? origin + pane->rect.left + pane->Width() : 0.f;
         const float x = (std::min)(left,tabs->rect.right);
         if (tabs->rect.left != x) {
             tabs->drawn.left = tabs->rect.left = x;

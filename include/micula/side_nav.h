@@ -125,6 +125,9 @@ struct SideNav : Widget {
     bool ownToggle = true;
     // Darken the page while an overlay pane is open, so that the pane reads as being over it.
     bool scrim = false;
+    // For a pane directly over the window backdrop. Nested panes normally
+    // keep the flyout fill so they don't erase their parent's background.
+    bool useWindowBackdrop = false;
     // Whether Up and Down move the choice or only the focus ring. WinUI has the same switch
     // under the same name (NavigationView.SelectionFollowsFocus) and both answers have their
     // users: a pane whose pages are expensive to build does not want to build one on the way
@@ -1047,6 +1050,9 @@ struct SideNav : Widget {
         // that pushes appearing as an overlay for as long as it takes to leave. None of it is
         // drawn for one that pushes, so both directions are the same pane on the same backdrop.
         const float overlap = OverlayWidth();
+        const bool backdrop = useWindowBackdrop && surface() && surface()->AsWindow();
+        const float corner = backdrop ? overlayRadius_ : 0.f;
+        const float pageTop = backdrop ? (std::max)(box.top,overlayPageTop_) : box.top;
         // The page behind the pane goes down, which is what makes the pane read as being over it rather
         // than beside it. Drawn from the pane's edge to the page's own, and outside this control's
         // rectangle on purpose: a click on it lands on the page, which is one of the things that
@@ -1063,9 +1069,12 @@ struct SideNav : Widget {
         // The fade itself is the pane's state and its own clock -- see Tick.
         if (dim.value > 0.0f) {
             const float edge = VisibleArea().right;
-            if (edge > box.right)
-                p.Fill({ box.right, box.top, edge, box.bottom },
-                       Fade(Rgb(0x000000, 0.14f), dim.value));
+            if (edge > box.right && pageTop < box.bottom) {
+                const RectF area{box.right,pageTop,edge,box.bottom};
+                const auto shade = Fade(Rgb(0x000000, 0.14f), dim.value);
+                if (corner > 0) p.Panel(area,Corners(corner,0,0,0),shade);
+                else p.Fill(area,shade);
+            }
         }
         if (overlap > 0.f) {
             const float solid = (std::min)(1.0f, overlap / 24.0f);
@@ -1076,10 +1085,20 @@ struct SideNav : Widget {
             constexpr float kShadowReach = 12.0f;
             for (int i = kShadowLayers; i >= 1; i--) {
                 const float e = kShadowReach * (float)i / (float)kShadowLayers;
-                p.Fill({ box.left - e, box.top, box.right + e, box.bottom },
-                       Fade(Rgb(0x000000, 0.012f), solid));
+                const float top = pageTop + (backdrop ? corner + e : 0.f);
+                if (top < box.bottom)
+                    p.Fill({ box.right, top, box.right + e, box.bottom },
+                           Fade(Rgb(0x000000, 0.012f), solid));
             }
-            p.Fill(box, Fade(c.flyoutBg, solid));
+            if (backdrop) {
+                // Replace page pixels even during the first few DIPs of travel.
+                // Blending transparent paint over them would leave them visible.
+                p.PushClip(box);
+                p.rt->Clear(surface()->Backdrop());
+                p.PopClip();
+            } else {
+                p.Fill(box, Fade(c.flyoutBg, solid));
+            }
         }
         // The button is outside the clip below: it is the one thing that is always whole.
         if (ShowsToggle()) PaintToggle(p);
@@ -1220,6 +1239,9 @@ private:
     // A dynamic caption reserves space above the rail. Only the overlay
     // extends into that space, leaving the toggle and rows in place.
     float overlayInset_ = 0.f;
+    float overlayRadius_ = 0.f;
+    float overlayPageTop_ = 0.f;
+    float BackdropOverlap() const { return useWindowBackdrop ? OverlayWidth() : 0.f; }
     float OverlayTop() const { return rect.top - overlayInset_; }
     float OverlayWidth() const {
         const float overlap = Pushes() ? 0.f : Width() - Reserved();

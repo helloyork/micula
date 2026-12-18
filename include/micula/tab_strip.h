@@ -165,6 +165,8 @@ struct TabStrip : Widget {
 private:
     friend struct NavigationView;
     float coveredUntil_ = -(std::numeric_limits<float>::max)(); // a peeking pane covers a page-level strip
+    float detachedUntil_ = 0.f; // caption tabs stay interactive above a covering pane
+    float PaintJoinedPanel(const Painter &p, RectF page, float stripLeft, unsigned edges) const;
     std::vector<TabItem> items_;
     int selected_ = -1;
     unsigned revision_ = 0;
@@ -318,7 +320,12 @@ private:
 
 inline void TabStrip::PaintPagePanel(const Painter &p, RectF page, float stripLeft,
                                     unsigned edges) const {
-    if (Width(page) <= 0 || Height(page) <= 0) return;
+    PaintJoinedPanel(p,page,stripLeft,edges);
+}
+
+inline float TabStrip::PaintJoinedPanel(const Painter &p, RectF page, float stripLeft,
+                                        unsigned edges) const {
+    if (Width(page) <= 0 || Height(page) <= 0) return 0.f;
     const auto g = Geometry();
     const auto *drag = Reordering();
     int slot = selected_;
@@ -330,11 +337,21 @@ inline void TabStrip::PaintPagePanel(const Painter &p, RectF page, float stripLe
     }
     const auto cell = slot < 0 ? RectF{} : VisibleCell(g,slot);
     const float dx = stripLeft - rect.left;
-    const bool joined = Width(cell) > 0 && cell.right+dx > page.left && cell.left+dx < page.right;
-    const bool flush = joined && flushLeft && slot == 0 &&
-                       std::fabs(cell.left+dx-page.left) < 0.01f;
     constexpr float radius = metric::kRadiusCard;
-    const Corners corners(flush ? 0.f : radius, edges & edge::kRight ? radius : 0.f,
+    // Limit the corner to the gap between the moving edge and the selected
+    // tab's reverse curves. The corner collapses while the tab spans the edge.
+    const bool middle = g.sticky && slot >= 0 && !g.Fixed(slot);
+    const float first = g.overflow ? dx+(middle ? g.viewportLeft : g.start) : stripLeft;
+    const float last = g.overflow ? dx+(middle ? g.viewportRight : g.end) : page.right;
+    const float start = (std::max)(first,cell.left+dx-6);
+    const float end = (std::min)(last,cell.right+dx+6);
+    const bool hasTab = Width(cell) > 0 && start < end;
+    float corner = radius;
+    if (hasTab && (detachedUntil_ > 0 || coveredUntil_ > rect.left))
+        corner = std::clamp((std::max)(start-page.left,page.left-end),0.f,radius);
+    else if (hasTab && flushLeft && slot == 0 && std::fabs(cell.left+dx-page.left) < 0.01f)
+        corner = 0.f;
+    const Corners corners(corner, edges & edge::kRight ? radius : 0.f,
                           edges == edge::kAll ? radius : 0.f, edges & edge::kBottom ? radius : 0.f);
     auto panel = [&](float left, float right, unsigned mask) {
         if (right <= left) return;
@@ -342,16 +359,14 @@ inline void TabStrip::PaintPagePanel(const Painter &p, RectF page, float stripLe
         p.Panel(page,corners,p.pal->layerBg,p.pal->cardStroke,mask);
         p.PopClip();
     };
-    if (!joined) return panel(page.left,page.right,edges);
-    // Include the reverse curves, stopping at the same clips as the scrolling cells.
-    const bool middle = g.sticky && !g.Fixed(slot);
-    const float first = g.overflow ? dx+(middle ? g.viewportLeft : g.start) : page.left;
-    const float last = g.overflow ? dx+(middle ? g.viewportRight : g.end) : page.right;
-    const float start = flush ? page.left : (std::max)(first,cell.left+dx-6);
-    const float end = (std::min)(last,cell.right+dx+6);
-    panel(page.left,start,edges);
-    panel(start,end,edges & ~edge::kTop);
-    panel(end,page.right,edges);
+    if (!hasTab || end <= page.left || start >= page.right) {
+        panel(page.left,page.right,edges);
+    } else {
+        panel(page.left,start,edges);
+        panel((std::max)(page.left,start),(std::min)(page.right,end),edges & ~edge::kTop);
+        panel(end,page.right,edges);
+    }
+    return corner;
 }
 
 inline void TabStrip::OnPress(float x, float y, MouseButton button) {
@@ -523,7 +538,14 @@ inline void TabStrip::Paint(const Painter &p) {
         if (lifted) {
             p.FillRound(r,6,c.flyoutBg);
             p.StrokeRound(r,6,c.accent);
-        } else if (i == selected_) SelectedShape(p,r,flushLeft && r.left == rect.left);
+        } else if (i == selected_) {
+            const bool flush = flushLeft && r.left == rect.left;
+            SelectedShape(p,r,flush);
+            const float left = flush ? r.left : r.left-6;
+            const float right = (std::min)(detachedUntil_,r.right+6);
+            if (right > left)
+                p.Fill({left,r.bottom-1,right,r.bottom},c.cardStroke);
+        }
         if (!drag && i > 0 && r.left > g.start && i != selected_ && i-1 != selected_ && hot.index != i && hot.index != i-1)
             p.Line(r.left,r.top+7,r.left,r.bottom-7,c.controlStroke);
         if (ShowFocusRing() && i == selected_)
