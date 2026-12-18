@@ -4022,7 +4022,7 @@ inline void Surface::ReleaseAt(Hand hand, MouseButton button) {
         panning = nullptr;
         if (GetCapture() == hwnd && hwnd) ReleaseCapture();
         if (commit) drop->commit(session->source, session->position);
-        else if (!drop && session->source.onUnhandledDrop)
+        else if (!drop && !session->ole && session->source.onUnhandledDrop)
             session->source.onUnhandledDrop(session->position);
         return;
     }
