@@ -58,6 +58,7 @@
 #include "progress_ring.h"
 #include "scroll_view.h"
 #include "segmented.h"
+#include "tab_strip.h"
 #include "side_nav.h"
 #include "slider.h"
 #include "text.h"

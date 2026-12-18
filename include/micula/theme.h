@@ -731,6 +731,8 @@ constexpr unsigned kAll    = 15u;
 
 // ---------------------------------------------------------------- typography
 
+enum class TextAlign { Left, Center, Right };
+
 // Segoe UI Variable is Windows 11's UI face and its two optical sizes are separate
 // family names -- Display for anything large, Text for body copy. Asking for the
 // wrong one is not fatal, it just looks slightly off at that size, which is the kind

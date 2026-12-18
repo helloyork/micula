@@ -167,6 +167,7 @@ struct Widget {
     // A wheel turned over this widget, in its own space; `notches` is positive away from the user.
     // Return true to keep it from the container, which would otherwise scroll.
     virtual bool OnWheel(float /*x*/, float /*y*/, float /*notches*/) { return false; }
+    virtual bool OnHorizontalWheel(float, float, float) { return false; }
     // The keyboard's way of working this widget: Space, and Enter on one that has a job. Distinct
     // from OnClick, which is the pointer doing something: a drop-down chooses the row the pointer is
     // over, and there is no pointer to read when the choice came from the keyboard.

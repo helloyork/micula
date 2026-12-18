@@ -708,6 +708,14 @@ struct Painter {
         return font->Measure(fmt, s);
     }
 
+    // Keep the leading text visible when even the unshifted title needs clipping.
+    void AlignTitle(RectF &box, TextAlign align, const std::wstring &title,
+                    IDWriteTextFormat *format, float iconSpace = 0) const {
+        if (align == TextAlign::Left) return;
+        const float slack = (std::max)(0.f, Width(box) - iconSpace - MeasureWidth(title,format));
+        box.left += align == TextAlign::Center ? slack * 0.5f : slack;
+    }
+
     // The same question for a glyph, which is what a control that centres an icon asks -- a
     // glyph does not fill its advance, so where it goes in its box is a measurement.
     float MeasureWidth(const Glyph &g, IDWriteTextFormat *fmt) const {
@@ -1100,9 +1108,9 @@ struct Surface {
     // hand lifts -- so a page that scrolled cannot leave the rest of the same movement to the container
     // above it.
     Widget *panning = nullptr;
-    float panLastY = 0.0f;
+    float panLastX = 0.0f, panLastY = 0.0f;
     double panLastT = 0.0;
-    float panSpeedY = 0.0f;
+    float panSpeedX = 0.0f, panSpeedY = 0.0f;
 
     // ---- what the system's recognizer says --------------------------------------------------------
     // The recognizer for the hand that is down, or null. One per gesture rather than one per surface: a
@@ -1769,7 +1777,7 @@ public:
     int uidNext = 0;
 
     bool Animating() const override {
-        if (captionWidth.Moving()) return true;
+        if (captionWidth.Moving() || captionHeight_.Moving()) return true;
         for (int i = 0; i < static_cast<int>(captionMotion.size()); i++) {
             if (captionMotion[i].hover != (captionHot == i ? 1.0f : 0.0f) ||
                 captionMotion[i].checked != CaptionChecked(CaptionButtons()[i])) return true;
@@ -1777,8 +1785,15 @@ public:
         return Surface::Animating();
     }
     void Tick(float dt) override {
-        if (captionWidth.Moving()) {
+        if (captionWidth.Moving() || captionHeight_.Moving()) {
+            const bool movingHeight = captionHeight_.Moving();
             captionWidth.Step(dt, motion::kFaster, motion::Decel);
+            captionHeight_.Step(dt, motion::kFaster, motion::Decel);
+            // The frame's regular layout pass precedes Tick. Move hit targets with this frame.
+            if (movingHeight || captionBody_) {
+                ArrangeTree();
+                RefreshHover();
+            }
             POINT pt;
             int button = -1;
             if (GetCursorPos(&pt) && (GetCapture() == hwnd || WindowFromPoint(pt) == hwnd))
@@ -1796,6 +1811,7 @@ public:
     // The root widget, made on first use. A page adds to the window, so this is what it is adding
     // to; `Add` here is the same call it has always been.
     View *EnsureContent() {
+        if (captionBody_) return captionBody_;
         if (!content) {
             content.reset(new View());
             content->host = this;
@@ -1829,9 +1845,73 @@ public:
     // closure running to protect. See `Surface::retired`.
 
     // --- internals --------------------------------------------------------------
-    // Where a window's tree starts: under the caption the window draws for itself. See `RootBox`.
-    D2D1_RECT_F RootBox() const override { return { 0.0f, kCaptionH, ClientW(), ClientH() }; }
-    float PopupTopInset() const override { return (std::max)(0.0f, kCaptionH - RootBox().top); }
+    float CaptionHeight() const { return Animations() ? captionHeight_.value : captionHeight_.to; }
+    TextAlign CaptionTitleAlign() const { return captionTitleAlign_; }
+    void SetCaptionTitleAlign(TextAlign align) {
+        captionTitleAlign_ = align;
+        Invalidate();
+    }
+    void SetCaptionHeight(float height) {
+        if (!std::isfinite(height)) return;
+        height = (std::max)(kCaptionH, height);
+        if (Animations() && Visible()) captionHeight_.To(height);
+        else {
+            captionHeight_.Set(height);
+            layoutDirty = true;
+        }
+        Invalidate();
+    }
+    // Owns the supplied widget. The original page keeps its layout, children and local origin.
+    void SetCaptionContent(Widget *widget, float left = 0, float dragSpace = 32);
+    // A separate row keeps the ordinary title and uses the full client width.
+    // The host layout reserves that row above its page, leaving the pane independent.
+    void SetCaptionContentBelow(bool below) {
+        if (captionBelow_ == below) return;
+        captionBelow_ = below;
+        layoutDirty = true;
+        Invalidate();
+    }
+    bool CaptionContentBelow() const { return captionBelow_; }
+    Widget *CaptionContent() const {
+        if (captionUid_ && content)
+            for (const auto &child : content->children)
+                if (child->uid == captionUid_) return child.get();
+        return nullptr;
+    }
+    D2D1_RECT_F RootBox() const override {
+        return { 0.0f, captionBody_ ? 0.f : CaptionHeight(), ClientW(), ClientH() };
+    }
+    float PopupTopInset() const override { return (std::max)(0.0f, CaptionHeight() - RootBox().top); }
+private:
+    View *captionBody_ = nullptr;
+    int captionUid_ = 0;
+    bool captionBelow_ = false;
+    motion::Track captionHeight_{kCaptionH};
+    TextAlign captionTitleAlign_ = TextAlign::Left;
+    float captionLeft_ = 0, captionDragSpace_ = 32;
+    struct CaptionLayout : Layout {
+        Window &win;
+        explicit CaptionLayout(Window &window) : win(window) {}
+        void Arrange(const Room &room, const RectF &box) override {
+            const float bottom = win.CaptionHeight();
+            auto *body = win.captionBody_;
+            body->drawn = body->rect = { 0, bottom, box.right, (std::max)(bottom, box.bottom) };
+            if (auto *bar = win.CaptionContent()) {
+                const float left = win.captionLeft_;
+                const bool below = win.captionBelow_;
+                const float right = (std::max)(left, below ? box.right :
+                                                win.CaptionButtonsLeft() - win.captionDragSpace_);
+                Room offer = room;
+                offer.width = right - left;
+                offer.height = below ? (std::max)(0.f,box.bottom-bottom) : bottom;
+                const auto h = bar->Measure(offer).h;
+                const float height = std::clamp(h.how == Sizing::Fill ? bottom : h.size,0.f,offer.height);
+                const float top = below ? bottom : bottom-height;
+                bar->drawn = bar->rect = { left, top, right, top+height };
+            }
+        }
+    };
+public:
     // A window's half of `Surface::Paint`: the material the surface clears to, what a client is told
     // about the tree, and the caption over it.
     D2D1_COLOR_F Backdrop() const override {
@@ -2437,7 +2517,7 @@ inline void Window::PaintFurniture(const Painter &p) {
         // Blue: the page's own clip, which is what a container's overflow will narrow when there is
         // one. Drawn from the client area, before the walk that draws the rest.
         p.rt->SetTransform(D2D1::Matrix3x2F::Identity());
-        p.StrokeRound({ 0.0f, kCaptionH, ClientW(), ClientH() }, 0.0f, Rgb(0x0A84FF, 0.85f));
+        p.StrokeRound({ 0.0f, CaptionHeight(), ClientW(), ClientH() }, 0.0f, Rgb(0x0A84FF, 0.85f));
         PaintGuides(p, content.get(), 0.0f, 0.0f);
     }
 #endif
@@ -2642,6 +2722,7 @@ inline void Window::SetCaptionButtons(std::vector<CaptionButton> buttons) {
     captionButtons = std::move(next);
     captionMotion = std::move(fades);
     if (!sameSlots) captionHot = -1;
+    if (captionBody_) layoutDirty = true;
     Invalidate();
 }
 
@@ -2649,6 +2730,7 @@ inline void Window::SetCompactCaptionButtons(bool compact) {
     if (compactCaptionButtons == compact) return;
     CancelCaptionPress();
     compactCaptionButtons = compact;
+    if (captionBody_) layoutDirty = true;
     const float width = compact ? kCaptionH : kCaptionBtnW;
     if (Animations() && Visible()) captionWidth.To(width);
     else {
@@ -2719,6 +2801,28 @@ inline void Window::ClickCaptionButton(int index) {
     }
 }
 
+inline void Window::SetCaptionContent(Widget *widget, float left, float dragSpace) {
+    if (!captionBody_) {
+        if (!widget) return;
+        captionBody_ = EnsureContent();
+        auto frame = std::make_unique<View>();
+        frame->host = this;
+        frame->SetLayout(new CaptionLayout(*this));
+        frame->Add(content.release());
+        content = std::move(frame);
+    }
+    captionLeft_ = (std::max)(0.f, left);
+    captionDragSpace_ = (std::max)(0.f, dragSpace);
+    auto *old = CaptionContent();
+    if (old != widget) {
+        captionBelow_ = false;
+        if (old) content->Remove(old);
+        captionUid_ = widget ? content->Add(widget)->uid : 0;
+    }
+    layoutDirty = true;
+    Invalidate();
+}
+
 inline void Window::PaintCaption(const Painter &p) {
     float left = CaptionButtonsLeft();
     const Palette &c = *p.pal;
@@ -2726,8 +2830,10 @@ inline void Window::PaintCaption(const Painter &p) {
     // read without knowing they are reading it.
     const D2D1_COLOR_F fg = active ? c.textPrimary : c.textDisabled;
 
-    EnsureIconBitmap();
-    if (iconBitmap && left >= 36.0f) {
+    const auto *bar = CaptionContent();
+    const bool showTitle = !bar || !bar->visible || captionBelow_;
+    if (showTitle) EnsureIconBitmap();
+    if (showTitle && iconBitmap && left >= 36.0f) {
         // The four-argument overload, which belongs to ID2D1DeviceContext. The
         // five-argument one with the D2D1_OPACITY_MASK_CONTENT enum is
         // ID2D1RenderTarget's, and it is only legal while the antialias mode is
@@ -2736,7 +2842,8 @@ inline void Window::PaintCaption(const Painter &p) {
         // of bare Mica with nothing on it, and nothing in the code had moved except
         // this line.
         const D2D1_SIZE_F sz = iconBitmap->GetSize();
-        const D2D1_RECT_F dst = D2D1::RectF(12, 8, 28, 24);
+        const float mid = CaptionHeight() * 0.5f;
+        const D2D1_RECT_F dst = D2D1::RectF(12, mid-8, 28, mid+8);
         const D2D1_RECT_F src = D2D1::RectF(0, 0, sz.width, sz.height);
         // ALIASED for the duration, and it is not optional: FillOpacityMask refuses in
         // per-primitive antialiasing mode and returns D2DERR_WRONG_STATE -- which
@@ -2753,8 +2860,12 @@ inline void Window::PaintCaption(const Painter &p) {
 
     // Beside the icon when there is one, and at the icon's own inset when there is not.
     const float titleLeft = iconBitmap ? 36.0f : 12.0f;
-    if (left - 8 > titleLeft)
-        p.Text(Title(), { titleLeft, 0, left - 8, kCaptionH }, p.font->caption, fg);
+    if (showTitle && left - 8 > titleLeft) {
+        RectF box{titleLeft, 0, left - 8, CaptionHeight()};
+        const std::wstring title = Title();
+        p.AlignTitle(box, CaptionTitleAlign(), title, p.font->caption);
+        p.Text(title, box, p.font->caption, fg);
+    }
 
     const auto &buttons = CaptionButtons();
     for (int i = 0; i < static_cast<int>(buttons.size()); i++) {
@@ -2832,14 +2943,14 @@ inline LRESULT Window::CaptionHitTest(POINT screen, int *button) const {
     ScreenToClient(hwnd, &client);
     const float cx = client.x / s;
     const float cy = client.y / s;
-    if (cy >= 0 && cy < kCaptionH && cx >= 0 && cx < ClientW()) {
+    if (cy >= 0 && cy < CaptionHeight() && cx >= 0 && cx < ClientW()) {
         float left = CaptionButtonsLeft();
         const auto &buttons = CaptionButtons();
         for (int i = 0; i < static_cast<int>(buttons.size()); i++) {
             const auto &entry = buttons[i];
             if (!entry.visible) continue;
             const auto rect = CaptionButtonRect(entry, left);
-            if (cx >= rect.left && cx < rect.right) {
+            if (cx >= rect.left && cx < rect.right && cy < rect.bottom) {
                 if (button) *button = i;
                 switch (entry.role) {
                 case CaptionButtonRole::Minimize: return HTMINBUTTON;
@@ -2849,6 +2960,8 @@ inline LRESULT Window::CaptionHitTest(POINT screen, int *button) const {
                 }
             }
         }
+        if (auto *bar = CaptionContent())
+            if (bar->visible && bar->enabled && bar->Covers(cx, cy)) return HTCLIENT;
         return HTCAPTION;
     }
     return HTCLIENT;
@@ -3437,6 +3550,7 @@ inline bool Surface::HandMessage(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         return true;
     }
     // ---- the wheel, which a window and a popup both arrive here for -------------------------------------
+    case WM_MOUSEHWHEEL:
     case WM_MOUSEWHEEL: {
         // **The wheel, in the one place a window and a popup both pass through.** It used to live only in the
         // window's own handler -- and a menu is a `Popup`, whose window never goes through that one, so a wheel
@@ -3452,7 +3566,8 @@ inline bool Surface::HandMessage(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         // of the thing around it. See `Widget::OnWheel`.
         for (Widget *w = HitTest(x, y); w; w = w->parent) {
             const D2D1_POINT_2F at = LocalPoint(w, x, y);
-            if (w->OnWheel(at.x, at.y, notches)) {
+            if (m == WM_MOUSEHWHEEL ? w->OnHorizontalWheel(at.x, at.y, notches)
+                                    : w->OnWheel(at.x, at.y, notches)) {
                 Invalidate();
                 return true;
             }
@@ -3461,7 +3576,8 @@ inline bool Surface::HandMessage(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         // is up is what a wheel over it is for, and the page under it is not the thing being turned.
         if (Layer *top = TopLayer()) {
             const D2D1_POINT_2F at = LocalPoint(top, x, y);
-            if (top->OnWheel(at.x, at.y, notches)) {
+            if (m == WM_MOUSEHWHEEL ? top->OnHorizontalWheel(at.x, at.y, notches)
+                                    : top->OnWheel(at.x, at.y, notches)) {
                 Invalidate();
                 return true;
             }
@@ -3702,9 +3818,10 @@ inline bool Surface::MoveTo(float x, float y, Hand hand, bool contact) {
                 !(localDrag && localDrag->source.touch == TouchDrag::Handle)) {
                 if (capture->Pans()) panning = capture;
                 else if (!capture->Dragging()) panning = PanTargetFor(capture);
+                panLastX = x;
                 panLastY = y;
                 panLastT = MonotonicSeconds();
-                panSpeedY = 0.0f;
+                panSpeedX = panSpeedY = 0.0f;
             }
             capture->pressed = down;
             if (panning) {
@@ -3713,8 +3830,12 @@ inline bool Surface::MoveTo(float x, float y, Hand hand, bool contact) {
                 panLastT = now;
                 // Smoothed rather than taken whole: one jittery frame at the end of a fling would be the
                 // whole of what the fling is worth.
-                if (dt > 0.001f) panSpeedY = panSpeedY * 0.6f + ((y - panLastY) / dt) * 0.4f;
-                panning->PanMove(0.0f, y - panLastY);
+                if (dt > 0.001f) {
+                    panSpeedX = panSpeedX * 0.6f + ((x - panLastX) / dt) * 0.4f;
+                    panSpeedY = panSpeedY * 0.6f + ((y - panLastY) / dt) * 0.4f;
+                }
+                panning->PanMove(x - panLastX, y - panLastY);
+                panLastX = x;
                 panLastY = y;
             } else {
                 capture->OnDrag(at.x, at.y);
@@ -3738,6 +3859,7 @@ inline void Surface::ReleaseAt(Hand hand, MouseButton button) {
     Widget *w = capture;
     Widget *pan = panning;
     const float speed = panSpeedY;
+    const float speedX = MonotonicSeconds() - panLastT < 0.1 ? panSpeedX : 0.f;
     if (localDrag && localDrag->position.phase == DragPhase::Dragging) {
         if (localDrag->finishing) return;
         if (layoutDirty && hwnd) ArrangeTree();
@@ -3752,6 +3874,8 @@ inline void Surface::ReleaseAt(Hand hand, MouseButton button) {
         panning = nullptr;
         if (GetCapture() == hwnd && hwnd) ReleaseCapture();
         if (commit) drop->commit(session->source, session->position);
+        else if (!drop && session->source.onUnhandledDrop)
+            session->source.onUnhandledDrop(session->position);
         return;
     }
     EndLocalDrag();
@@ -3763,7 +3887,7 @@ inline void Surface::ReleaseAt(Hand hand, MouseButton button) {
     // the fling is made of. Nothing here is a click.
     if (pan) {
         if (w) w->pressed = false;
-        pan->PanRelease(0.0f, speed);
+        pan->PanRelease(speedX, speed);
         Invalidate();
         return;
     }
@@ -3854,7 +3978,7 @@ inline bool Surface::GestureApply() {
             capture->pressed = false;
             // A new gesture starts from nothing: the speed the last one ended with is not this hand's.
             panLastT = MonotonicSeconds();
-            panSpeedY = 0.0f;
+            panSpeedX = panSpeedY = 0.0f;
             Invalidate();
             moved = true;
         }
@@ -3869,7 +3993,10 @@ inline bool Surface::GestureApply() {
             const double now = MonotonicSeconds();
             const float dt = (float)(now - panLastT);
             panLastT = now;
-            if (dt > 0.001f) panSpeedY = panSpeedY * 0.6f + (gestureDy / dt) * 0.4f;
+            if (dt > 0.001f) {
+                panSpeedX = panSpeedX * 0.6f + (gestureDx / dt) * 0.4f;
+                panSpeedY = panSpeedY * 0.6f + (gestureDy / dt) * 0.4f;
+            }
             panning->PanMove(gestureDx, gestureDy);
         }
         gestureDx = gestureDy = 0.0f;
@@ -6496,6 +6623,9 @@ inline LRESULT CALLBACK Window::Proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         if (mh > 0) mmi->ptMinTrackSize.y = (LONG)(mh * self->scale()) + self->frameExtra.cy;
         return 0;
     }
+    case WM_MOUSEHWHEEL:
+        if (self->HandMessage(h, m, wp, lp)) return 0;
+        break;
     case WM_MOUSEWHEEL: {
         // Delivered in screen coordinates, unlike every other mouse message.
         POINT pt = { GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };

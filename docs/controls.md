@@ -14,6 +14,7 @@ Callbacks may call `Layout()`, except `Slider::onChange` during a drag (see
 | [CheckBox](#checkbox) | 32, or 44 with `detail` | `checked` | `onChange(bool)` |
 | [ToggleSwitch](#toggleswitch) | 32, or 44 with `detail` | `on` | `onChange(bool)` |
 | [Segmented](#segmented) | 32 | `selected` | `onChange(int)` |
+| [TabStrip](#tabstrip) (Windows) | 32 | `Selected()` | `onSelectionChanged(int)` |
 | [Slider](#slider) | 32 | `value` | `onChange(float)`, `onCommit(float)` |
 | [DropDown](#dropdown) | 32 | `selected` | `onChange(int)` |
 | [TextBox](#textbox) | 32, or `lines` of them | `text` | `onChange(text)`, `onCommit(text)` |
@@ -142,6 +143,114 @@ same length -- the fill follows the value, the knob follows the hand -- so the m
 value changes can be seen while the knob is still being dragged. Held, the knob is a
 little larger and round: a click presses it, which Fluent draws as wider and shorter, and
 a drag carries it, which is not a press.
+
+## TabStrip
+
+Use a strip in a page layout or in the window caption. The strip owns its items.
+The application maps indices to pages and decides when a close request can proceed.
+See [the tabs demo](../examples/tabs/tabs.cpp) for both placements in one window.
+
+```cpp
+auto *tabs = new TabStrip;
+tabs->AddTab(L"Pending");
+tabs->AddTab(L"Reviewed");
+window.SetCaptionHeight(38);
+window.SetCaptionContent(tabs);
+tabs->onSelectionChanged = [host](int i) {
+    host->Show(i < 0 ? nullptr : host->children[i].get(), PageTransition::None);
+};
+tabs->onSelectionChanged(tabs->Selected());
+```
+
+This assumes a populated PageHost with matching children. The first item is selected
+silently. Select(i) reveals the item. Removing the active item selects its successor
+or the previous last item. The callback also runs when removal shifts the selected
+index, and receives -1 when the last tab goes away. Update the page mapping first.
+
+* AddTab(title, icon, true) allows closing. Set onCloseRequested to handle the close
+  button, middle click and Delete. Call RemoveTab(i) to accept. Set onAddRequested
+  to expose the plus button and Insert. Arrow keys, Home and End move selection.
+* tabWidth defaults to 180 DIP. shrinkToFit lets cells contract to minTabWidth
+  (92 DIP by default). Arrows and wheel input animate the horizontal offset,
+  including fractional wheel deltas. Touch follows the finger and coasts on
+  release. Press again to stop. The add button stays outside the scrolling area.
+* Set onReordered(from, to) to enable same-strip reordering. A mouse drag or
+  a 400 ms touch hold starts a preview. Drag near either edge to scroll.
+  Escape cancels. Releasing outside the tab viewport cancels by default. On drop, the strip
+  moves the item and preserves the selected page. Mirror the move in your page
+  list by removing at from and inserting at to. The callback sees the new
+  Selected() index. Reordering alone does not fire onSelectionChanged.
+* fixedPrefix and fixedSuffix lock consecutive items at the two ends, independently
+  of closability. Set the counts after building the initial list. AddTab inserts
+  before the suffix and returns the insertion index. Use that index in the page
+  list too. Removing a fixed tab decreases the corresponding count.
+* fixedTabWidth sets the width of fixed items (minimum 36 DIP). Zero follows
+  tabWidth, or uses 44 DIP with fixedIconOnly. Icon-only tabs retain their title
+  for tooltips and accessibility. A missing icon falls back to text. Compact
+  fixed tabs hide the close button below 64 DIP. keepFixedVisible reserves the
+  two ends while the middle scrolls. If the fixed groups leave less than 64 DIP
+  for the middle, all groups scroll together so pages remain reachable.
+* Assign onDetachRequested(index, screenPoint) to allow dragging an ordinary
+  tab out. Releasing more than 16 DIP outside the strip with no other drop target
+  requests a tear-off. The application creates the destination and removes the
+  source only after success. The demo's settings tab enables this for draft text.
+* Set titleAlign to TextAlign::Left (default), Center or Right to position the
+  icon and label together within each tab, excluding the close button.
+  Window::SetCaptionTitleAlign controls the ordinary window title independently.
+* Use zero vertical gap and the same layerBg fill on the page directly below.
+  flushLeft removes the first tab's left foot and inset. For an inset panel,
+  call strip.PaintPagePanel(p, rect, strip.rect.left) when both share a parent.
+  It leaves the top border open under the selected tab.
+* SetCaptionContent(widget, left, dragSpace) takes ownership and replaces the
+  caption title and icon. Defaults are 0 and 32 DIP. The widget sits against
+  the bottom of the caption. Uncovered space remains draggable. Pass nullptr
+  to restore the title. SetCaptionHeight defaults to 32 DIP and accepts larger
+  heights, including 38 or 48 DIP. Visible windows animate height changes with
+  the same timing as compact caption buttons. CaptionHeight() returns the current
+  displayed height. Window buttons retain their 32 DIP height.
+
+### Caption tabs with NavigationView
+
+Attach the navigation view at the top of the window body and bind the window's
+current caption strip. The window owns the strip. Replacing the caption ends
+the binding. A pushing pane moves the tabs with the page on every frame.
+A hover peek covers the page without moving its tabs.
+
+```cpp
+auto *column = new StackLayout;
+column->padX = 0;
+window.SetLayout(column);
+auto *nav = window.Add(new NavigationView);
+auto *home = nav->AddPage({glyph::kHome, L"Home"}, new PageHost);
+nav->AddPage({glyph::kEdit, L"Edit"}, new View);
+auto *tabs = new TabStrip;
+window.SetCaptionContent(tabs);
+nav->BindCaptionTabs(*tabs, home);
+nav->SetTabLayout(CaptionTabLayout::Fixed, 38);
+```
+
+Passing a direct navigation page scopes the strip to that page. Other pages
+show the ordinary window title. The strip stays alive with its selection and
+order intact. Omit the page to share tabs across all rows.
+
+Use SetTabLayout to change placement at runtime without replacing the strip.
+The height argument is in DIPs. If SetTabLayout is never called, the window
+keeps control of its own caption height.
+
+| Layout | Default height | When switching between navigation pages |
+|---|---:|---|
+| `CaptionTabLayout::Fixed` | 32 | Tabs and title use the same height. The pane and page stay in place. |
+| `CaptionTabLayout::Dynamic` | 48 | Pages without tabs return to 32. The pane stays below the taller height throughout the animation. |
+| `CaptionTabLayout::Page` | 32 | The ordinary title stays visible. The strip occupies a separate row above the active page, beside the pane. |
+
+For example, `nav->SetTabLayout(CaptionTabLayout::Dynamic, 38)` animates
+between 38 and 32 while the pane stays at 38. Page mode uses the strip's
+measured height in addition to the title and spans the page width.
+
+Binding defaults to flushLeft. The first selected tab at the edge continues
+its left border into the page. Pass false as the third argument for an inset
+strip, or change flushLeft and call InvalidateLayout(). Standalone strips
+still default to an inset.
 
 ## Segmented
 

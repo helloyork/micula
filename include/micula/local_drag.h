@@ -55,6 +55,8 @@ struct LocalDrag {
     // With desktopOverlay enabled, moves feedback into its own overlay. Return its
     // full drawing bounds in the source window's DIPs, including strokes.
     std::function<RectF(const DragPosition &)> desktopFeedbackBounds;
+    // Released without a drop target. Never called for cancellation or a rejected target.
+    std::function<void(const DragPosition &)> onUnhandledDrop;
 };
 
 struct LocalDrop {
