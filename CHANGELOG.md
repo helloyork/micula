@@ -12,6 +12,8 @@ library can be: a minor version may break.
   Slides support horizontal, vertical, and custom directions. `NavigationView` can slide
   along the sidebar's row order, and the `micula-nav` example offers a Slide option.
 
+- Windows Painter supports dashed and dotted lines and rounded rectangle borders.
+
 - Windows supports in-window drag and drop with sortable cards, target coordinates and drop feedback.
   Drag sources can opt in to the middle, right, X1, and X2 mouse buttons. Only the initiating
   button can release the drag.

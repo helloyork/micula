@@ -21,6 +21,8 @@
 #endif
 
 namespace micula {
+enum class StrokePattern { Solid, Dash, Dot };
+
 #ifdef _WIN32
 using RectF = D2D1_RECT_F;
 using PointF = D2D1_POINT_2F;

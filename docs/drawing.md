@@ -24,6 +24,16 @@
 | `float TextWrappedCentred(const std::wstring &s, const D2D1_RECT_F &r, IDWriteTextFormat *fmt, const D2D1_COLOR_F &c) const` | The same paragraph, centred: line by line in `r`, and as a block in it, clipped to `r`. Returns its height. For the one line a panel has to say in the middle of a lot of nothing, which the above cannot say -- the alignment of the lines belongs to the text format, and the format is shared. |
 | `float MeasureWidth(const std::wstring &s, IDWriteTextFormat *fmt) const` | Width of one line of text, in DIPs. Measured once per string and format and kept in `Fonts`, so asking again is a lookup rather than a DirectWrite layout: a control that centres its label by measuring can do it in `Paint` every frame. |
 
+On Windows, pass a `StrokePattern` after the width in `StrokeRound` or `Line`.
+Both methods default to solid strokes when the pattern is omitted.
+`StrokeRound` keeps the stroke inside the rectangle with any pattern. Dashes
+and gaps are each twice the stroke width, and dots have round caps.
+
+```cpp
+p.StrokeRound(bounds, 8.0f, p.pal->accent, 1.0f, micula::StrokePattern::Dash);
+p.Line(0, 24, 100, 24, p.pal->controlStroke, 1.0f, micula::StrokePattern::Dot);
+```
+
 To measure outside of painting, in `Layout()`:
 
 ```cpp

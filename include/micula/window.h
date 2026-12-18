@@ -478,15 +478,41 @@ struct Painter {
     // anything else shows as a corner that is not quite round where the stroke meets it.
     void StrokeRound(const D2D1_RECT_F &r, float radius, const D2D1_COLOR_F &c,
                      float width = 1.0f) const {
+        StrokeRound(r, radius, c, width, StrokePattern::Solid);
+    }
+    void StrokeRound(const RectF &r, float radius, const ColorF &c,
+                     float width, StrokePattern pattern) const {
         const D2D1_RECT_F in = { r.left + width / 2, r.top + width / 2,
                                  r.right - width / 2, r.bottom - width / 2 };
         const float rad = radius > width / 2 ? radius - width / 2 : 0.0f;
-        rt->DrawRoundedRectangle(D2D1::RoundedRect(in, rad, rad), Brush(c), width);
+        const auto style = MakeStrokeStyle(pattern);
+        rt->DrawRoundedRectangle(D2D1::RoundedRect(in, rad, rad), Brush(c), width, style.Get());
     }
     void Line(float x0, float y0, float x1, float y1, const D2D1_COLOR_F &c,
               float width = 1.0f) const {
-        rt->DrawLine(D2D1::Point2F(x0, y0), D2D1::Point2F(x1, y1), Brush(c), width);
+        Line(x0, y0, x1, y1, c, width, StrokePattern::Solid);
     }
+    void Line(float x0, float y0, float x1, float y1, const ColorF &c,
+              float width, StrokePattern pattern) const {
+        const auto style = MakeStrokeStyle(pattern);
+        rt->DrawLine(Point(x0, y0), Point(x1, y1), Brush(c), width, style.Get());
+    }
+
+private:
+    Microsoft::WRL::ComPtr<ID2D1StrokeStyle> MakeStrokeStyle(StrokePattern pattern) const {
+        if (pattern == StrokePattern::Solid) return {};
+        const bool dotted = pattern == StrokePattern::Dot;
+        auto properties = D2D1::StrokeStyleProperties();
+        properties.dashStyle = dotted ? D2D1_DASH_STYLE_DOT : D2D1_DASH_STYLE_DASH;
+        properties.dashCap = dotted ? D2D1_CAP_STYLE_ROUND : D2D1_CAP_STYLE_FLAT;
+        Microsoft::WRL::ComPtr<ID2D1Factory> factory;
+        rt->GetFactory(factory.GetAddressOf());
+        Microsoft::WRL::ComPtr<ID2D1StrokeStyle> style;
+        factory->CreateStrokeStyle(properties, nullptr, 0, style.GetAddressOf());
+        return style;
+    }
+
+public:
     // The shadow a surface over the page casts: a flyout, a dialog, a menu, a pane arriving.
     //
     // Fluent's is a blur, and there is no cheap real blur in Direct2D without an effect and a layer
